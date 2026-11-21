@@ -7,7 +7,7 @@ geodesics in the equatorial plane of Schwarzschild spacetime.
 
 import math
 
-MODEL_VERSION = "1.5.0"
+MODEL_VERSION = "1.7.0"
 
 
 #: The exact source files this build identifier covers: a documentation-only
@@ -197,16 +197,24 @@ def _require_finite_derived(name, value):
         )
 
 
-def integrate_photon_orbit(GM_over_c2, r0, b, lambda_max, d_lambda):
+def integrate_photon_orbit(GM_over_c2, r0, b, lambda_max, d_lambda, *,
+                           direction="inward"):
     """
-    Integrate an initially ingoing photon orbit.
+    Integrate a photon orbit launched initially inward or outward.
 
-    The affine parameter is normalized so E=1, hence L=b.  The initial
-    radial velocity is chosen from
+    The affine parameter is normalized so E=1, hence L=b. The signed
+    impact parameter b selects azimuthal orientation: opposite signs
+    give mirror-image paths with identical radial motion. Compare abs(b)
+    with the local kinematic bound and the critical impact parameter.
+    The initial radial velocity is chosen from
 
         (dr/dλ)^2 = 1 - (b^2/r^2)(1 - 2M/r),
 
-    with the negative root for an incoming photon.  Integrating the
+    with the negative root for direction="inward" (the default), or the
+    positive root for direction="outward". This selects the initial radial
+    motion only: an outward ray can turn back and be captured. At exactly
+    zero radial speed both choices have the same tangential initial state.
+    Integrating the
     second-order radial equation allows dr/dλ to pass smoothly through zero
     at a turning point, so scattering trajectories correctly turn outward.
 
@@ -215,6 +223,8 @@ def integrate_photon_orbit(GM_over_c2, r0, b, lambda_max, d_lambda):
     x_values, y_values, info
         Cartesian trajectory samples and a dictionary of diagnostics.
     """
+    if not isinstance(direction, str) or direction not in ("inward", "outward"):
+        raise ValueError("direction must be 'inward' or 'outward'.")
     for name, value in (
         ("GM_over_c2", GM_over_c2), ("r0", r0), ("b", b),
         ("lambda_max", lambda_max), ("d_lambda", d_lambda),
@@ -232,8 +242,6 @@ def integrate_photon_orbit(GM_over_c2, r0, b, lambda_max, d_lambda):
                              critical_b_infinity)
     if r0 <= r_s:
         raise ValueError(f"r0 must be outside the event horizon (r0 > {r_s:g}).")
-    if b < 0.0:
-        raise ValueError("b must be nonnegative; use its magnitude as the impact parameter.")
     if lambda_max <= 0.0:
         raise ValueError("lambda_max must be greater than zero.")
     if d_lambda <= 0.0:
@@ -259,9 +267,9 @@ def integrate_photon_orbit(GM_over_c2, r0, b, lambda_max, d_lambda):
     escape_radius = 2.0 * r0
     _require_finite_derived("the escape radius (2*r0)", escape_radius)
 
-    # The local kinematic bound: the largest b for which an initially
-    # ingoing (or exactly tangential) null geodesic exists at r0. Compared
-    # directly against b -- with a small, fixed number-of-ulps tolerance,
+    # The local kinematic bound: the largest abs(b) for which an initially
+    # inward, outward or exactly tangential null geodesic exists at r0. Compared
+    # directly against abs(b) -- with a small, fixed number-of-ulps tolerance,
     # not the size of the initial-radicand residual computed below -- so
     # that whether b is in range is decided by this one explicit
     # comparison rather than by how wide a margin the (separately
@@ -274,10 +282,10 @@ def integrate_photon_orbit(GM_over_c2, r0, b, lambda_max, d_lambda):
     # r0/sqrt(1-r_s/r0) form for its own tangential-launch values, which
     # can land one ulp to either side of this formula's result.
     b_max = r0 * math.sqrt(r0 / (r0 - r_s))
-    if b > b_max + 4.0 * math.ulp(b_max):
+    if abs(b) > b_max + 4.0 * math.ulp(b_max):
         raise ValueError(
-            "The requested b is incompatible with an initially ingoing null geodesic "
-            f"at r0={r0:g}. For these parameters, b must be <= {b_max:.8g}."
+            "The requested b is incompatible with a real initial radial velocity "
+            f"at r0={r0:g}. For these parameters, abs(b) must be <= {b_max:.8g}."
         )
 
     # Ratio-first, matching radial_acceleration()/dphi_dlambda(): forming
@@ -286,14 +294,14 @@ def integrate_photon_orbit(GM_over_c2, r0, b, lambda_max, d_lambda):
     # becomes representable again once divided out.
     q0 = L / r0
     initial_radicand = E * E - q0 * q0 * (1.0 - r_s / r0)
-    # b is now known to be within a few ulps of b_max (checked above);
+    # abs(b) is now known not to exceed b_max by more than a few ulps;
     # any negative value reaching here is a floating-point rounding
     # residual from this expression's different order of operations, not
     # evidence of an out-of-range b, so it is clamped unconditionally.
     initial_radicand = max(0.0, initial_radicand)
 
     r = r0
-    v_r = -math.sqrt(initial_radicand)
+    v_r = (-1.0 if direction == "inward" else 1.0) * math.sqrt(initial_radicand)
     phi = 0.0
     lambda_value = 0.0
 
@@ -390,6 +398,7 @@ def integrate_photon_orbit(GM_over_c2, r0, b, lambda_max, d_lambda):
         min_r = min(min_r, r)
 
     info = {
+        "direction": direction,
         "status": status,
         "closest_approach": min_r,
         "delta_phi": phi,

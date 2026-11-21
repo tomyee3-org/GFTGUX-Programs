@@ -622,6 +622,20 @@ plot_photon.py docstrings or output):
 2026-10-11: Tests migrated to the single canonical <Program>.html Help.
 Archived formats and extended-only layout/wording requirements retired;
 current-page commands, numerical claims and build checks retained.
+
+2026-11-19: Initial radial direction option; preserve inward default and
+natural turning points. Seven regressions cover analytic outward radial
+motion, escape/capture inside the photon sphere, tangential starts,
+validation and CLI/provenance replay. 135 tests (from 128).
+Version 1.6.0, Build a7ec3a0e435c.
+
+2026-11-20: Signed impact parameter; preserve the positive default and
+initial radial-direction option. Local admissibility uses abs(b); signed
+L controls azimuth. Five added regressions cover reflection symmetry,
+tangential bounds, signed zero, CLI scientific notation and saved replay.
+Negative-input validation tests updated. Version 1.7.0, Build 2ac0995f7707.
+122 program tests; student Help contracts await the in-progress merge.
+
 """
 
 import ast
@@ -1471,7 +1485,7 @@ class TestCircularPhotonOrbit(unittest.TestCase):
 
     def test_b_cannot_exceed_local_kinematic_bound_at_r0_equal_photon_sphere(self):
         b_crit = 3.0 * math.sqrt(3.0)
-        with self.assertRaisesRegex(ValueError, r"b must be <="):
+        with self.assertRaisesRegex(ValueError, r"abs\(b\) must be <="):
             phys.integrate_photon_orbit(
                 GM_over_c2=1.0, r0=3.0, b=b_crit + 1e-6,
                 lambda_max=10.0, d_lambda=0.01,
@@ -1508,7 +1522,7 @@ class TestCircularPhotonOrbit(unittest.TestCase):
 
         # Genuinely out of range -- physically forbidden, not rounding
         # noise -- must still be rejected with the documented ValueError.
-        with self.assertRaisesRegex(ValueError, r"b must be <= 5\.196"):
+        with self.assertRaisesRegex(ValueError, r"abs\(b\) must be <= 5\.196"):
             phys.integrate_photon_orbit(
                 GM_over_c2=1.0, r0=3.0, b=far_enough_above,
                 lambda_max=10.0, d_lambda=0.01,
@@ -1709,9 +1723,10 @@ class TestInputValidationAndErrorHandling(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "outside the event horizon"):
                     phys.integrate_photon_orbit(**self._with(r0=r0))
 
-    def test_negative_b_rejected(self):
-        with self.assertRaisesRegex(ValueError, "nonnegative"):
-            phys.integrate_photon_orbit(**self._with(b=-1.0))
+    def test_negative_b_is_accepted_with_negative_accumulated_azimuth(self):
+        _, _, info = phys.integrate_photon_orbit(**self._with(b=-1.0))
+        self.assertEqual(info["status"], "captured")
+        self.assertLess(info["delta_phi"], 0.0)
 
     def test_GM_over_c2_non_positive_rejected(self):
         for GM in (0.0, -1.0):
@@ -1750,20 +1765,19 @@ class TestInputValidationAndErrorHandling(unittest.TestCase):
                 **self._with(lambda_max=1.0, d_lambda=1e-8)
             )
 
-    def test_b_incompatible_with_ingoing_geodesic_reports_local_bound(self):
-        with self.assertRaisesRegex(ValueError, r"b must be <= 5\.196"):
-            phys.integrate_photon_orbit(**self._with(r0=3.0, b=10.0))
+    def test_b_incompatible_with_geodesic_reports_magnitude_bound(self):
+        for b in (-10.0, 10.0):
+            with self.subTest(b=b):
+                with self.assertRaisesRegex(ValueError, r"abs\(b\) must be <= 5\.196"):
+                    phys.integrate_photon_orbit(**self._with(r0=3.0, b=b))
 
-    def test_validation_order_matches_help_file_algorithm_section(self):
-        # Regression test for the Help-file wording fix: step 1 is "finite,
-        # then GM_over_c2>0"; step 2 groups r0>r_s, b>=0, lambda_max>0,
-        # d_lambda>0, checked in that relative order.  Construct two
-        # simultaneously-invalid inputs from each pairing and confirm which
-        # single message wins, so a future reordering of the checks inside
-        # integrate_photon_orbit() is caught here.
+    def test_validation_order_for_simultaneously_invalid_inputs(self):
+        # Finite inputs, positive gravitational length, and exterior r0
+        # are checked before positive integration limits. Negative b is
+        # a valid orientation choice, so it must not mask a bad step size.
         with self.assertRaisesRegex(ValueError, "outside the event horizon"):
             phys.integrate_photon_orbit(**self._with(r0=1.0, lambda_max=-1.0))
-        with self.assertRaisesRegex(ValueError, "nonnegative"):
+        with self.assertRaisesRegex(ValueError, "d_lambda must be greater than zero"):
             phys.integrate_photon_orbit(**self._with(b=-1.0, d_lambda=-1.0))
         with self.assertRaisesRegex(ValueError, "lambda_max must be greater than zero"):
             phys.integrate_photon_orbit(**self._with(lambda_max=-1.0, d_lambda=-1.0))
@@ -2325,7 +2339,7 @@ class TestCLI(unittest.TestCase):
     def test_help_lists_all_documented_options(self):
         result = run_cli(["--help"])
         self.assertEqual(result.returncode, 0, result.stderr)
-        for flag in ("--GM_over_c2", "--r0", "--b", "--lambda_max",
+        for flag in ("--GM_over_c2", "--r0", "--b", "--direction", "--lambda_max",
                      "--d_lambda", "--lw", "--dpi", "--outdir", "--version"):
             self.assertIn(flag, result.stdout)
 
@@ -2351,7 +2365,7 @@ class TestCLI(unittest.TestCase):
         for args, fragment in (
             (["--dpi", "-5"], "dpi"),
             (["--lw", "0"], "lw"),
-            (["--b", "-1"], "nonnegative"),
+            (["--r0", "3", "--b", "-10"], "abs(b)"),
         ):
             with self.subTest(args=args):
                 result = run_cli(args)
@@ -2435,11 +2449,17 @@ class TestHelpFile(unittest.TestCase):
                 del tokens[index:index + 2]
             return tokens
         self.assertEqual([settings(c) for c in commands[0]],
-                         [settings(c) for c in guide_commands])
+                         [settings(c) for c in guide_commands[:4]])
         self.assertEqual([re.search(r'--b ([^ ]+)',c).group(1) for c in commands[0]],
                          ['5.0','6.0','5.205','5.196152422706632'])
         figures=re.findall(r'src="data:image/png;base64,([^"]+)"',self.guide)
-        self.assertEqual(len(figures),4)
+        self.assertEqual(len(figures),6)
+        self.assertEqual(len(guide_commands), 6)
+        for command, impact in zip(guide_commands[4:], ("3", "5.3")):
+            self.assertIn("--direction outward", command)
+            self.assertIn("--r0 2.5", command)
+            self.assertIn("--b " + impact, command)
+        self.assertIn("--direction outward", self.html)
         for encoded in figures:
             raw=base64.b64decode(encoded,validate=True)
             self.assertTrue(raw.startswith(b'\x89PNG\r\n\x1a\n'))
@@ -2613,6 +2633,7 @@ class TestHelpFile(unittest.TestCase):
 
         flag_to_attr = {
             "--GM_over_c2": "GM_over_c2", "--r0": "r0", "--b": "b",
+            "--direction": "direction",
             "--lambda_max": "lambda_max", "--d_lambda": "d_lambda",
             "--lw": "lw", "--dpi": "dpi", "--outdir": "outdir",
         }
@@ -2631,6 +2652,175 @@ class TestHelpFile(unittest.TestCase):
 
 
 # ======================================================================
+
+class TestInitialDirection(unittest.TestCase):
+    def test_default_is_identical_to_explicit_inward(self):
+        args = (1.0, 20.0, 6.0, 200.0, 0.01)
+        self.assertEqual(phys.integrate_photon_orbit(*args),
+                         phys.integrate_photon_orbit(*args, direction="inward"))
+
+    def test_radial_outward_solution_and_exact_escape_surface(self):
+        x,y,info = phys.integrate_photon_orbit(1.0,20.0,0.0,100.0,0.017,
+                                             direction="outward")
+        self.assertEqual(info["status"], "escaped")
+        self.assertEqual(info["direction"], "outward")
+        self.assertAlmostEqual(x[-1],40.0,places=12)
+        self.assertTrue(all(v==0.0 for v in y))
+        self.assertAlmostEqual(info["lambda_final"],20.0,places=9)
+        self.assertEqual(info["closest_approach"],20.0)
+        x,y,info = phys.integrate_photon_orbit(1.0,20.0,0.0,2.0,0.017,
+                                             direction="outward")
+        self.assertEqual(info["status"],"lambda_max")
+        self.assertAlmostEqual(x[-1],22.0,places=10)
+
+    def test_inner_outward_ray_escapes_while_inward_ray_is_captured(self):
+        args=(1.0,2.5,3.0,20.0,0.001)
+        xi,yi,ii=phys.integrate_photon_orbit(*args)
+        xo,yo,io=phys.integrate_photon_orbit(*args,direction="outward")
+        self.assertEqual(ii["status"],"captured")
+        self.assertEqual(io["status"],"escaped")
+        self.assertLess(math.hypot(xi[1],yi[1]),2.5)
+        self.assertGreater(math.hypot(xo[1],yo[1]),2.5)
+        self.assertAlmostEqual(math.hypot(xo[-1],yo[-1]),5.0,places=12)
+
+    def test_inner_outward_ray_can_turn_back_and_be_captured(self):
+        x,y,info=phys.integrate_photon_orbit(1.0,2.5,5.3,20.0,0.001,
+                                           direction="outward")
+        radii=[math.hypot(a,b) for a,b in zip(x,y)]
+        # Independently locate the turning radius from the first integral.
+        low,high=2.5,3.0
+        for _ in range(60):
+            middle=(low+high)/2
+            if 1-(5.3/middle)**2*(1-2/middle)>0:low=middle
+            else:high=middle
+        self.assertEqual(info["status"],"captured")
+        self.assertGreater(radii[1],radii[0])
+        self.assertAlmostEqual(max(radii),(low+high)/2,delta=2e-6)
+        self.assertAlmostEqual(radii[-1],2.0,places=12)
+
+    def test_tangential_choices_describe_the_same_initial_state(self):
+        for radius in (3.0,6.0):
+            impact=radius*math.sqrt(radius/(radius-2.0))
+            inward=phys.integrate_photon_orbit(1.0,radius,impact,2.0,0.01)
+            outward=phys.integrate_photon_orbit(1.0,radius,impact,2.0,0.01,direction="outward")
+            self.assertEqual(inward[:2],outward[:2])
+            self.assertEqual(inward[2]["status"],outward[2]["status"])
+        self.assertEqual(phys.integrate_photon_orbit(1.,3.,3*math.sqrt(3),2.,.01,direction="outward")[2]["status"],"lambda_max")
+
+    def test_invalid_direction_is_rejected_by_api_and_cli(self):
+        for bad in (None,True,[],"OUTWARD","sideways"):
+            with self.subTest(direction=bad):
+                with self.assertRaisesRegex(ValueError,"direction"):
+                    phys.integrate_photon_orbit(1.,20.,5.,2.,.01,direction=bad)
+        result=run_cli(["--direction","sideways"])
+        self.assertEqual(result.returncode,2)
+        self.assertNotIn("Traceback",result.stderr)
+
+    def test_outward_cli_plot_and_reproduction_preserve_direction(self):
+        with tempfile.TemporaryDirectory() as temp:
+            result=run_cli(["--r0","2.5","--b","3","--direction","outward","--outdir",temp])
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertEqual(parse_cli_status(result.stdout),"escaped")
+            self.assertRegex(result.stdout,r"Initial direction\s*:\s*outward")
+            sidecar,=Path(temp).glob("*.provenance.txt")
+            text=sidecar.read_text()
+            self.assertIn("direction = 'outward'",text)
+            command=text.split("Reproduce with:\n",1)[1].strip()
+            self.assertIn("--direction outward",command)
+            replay=run_cli(shlex.split(command)[2:])
+            self.assertEqual(replay.returncode,0,replay.stderr)
+            self.assertEqual(parse_cli_status(replay.stdout),"escaped")
+            self.assertIn("outward",next(Path(temp).glob("*.png")).name)
+
+
+class TestSignedImpactParameter(unittest.TestCase):
+    def test_opposite_signs_mirror_paths_without_changing_radial_outcomes(self):
+        cases = (
+            (20.0, 5.0, "inward", 100.0, "captured"),
+            (20.0, 6.0, "inward", 100.0, "escaped"),
+            (20.0, 5.205, "inward", 100.0, "escaped"),
+            (2.5, 3.0, "outward", 20.0, "escaped"),
+            (2.5, 5.3, "outward", 20.0, "captured"),
+            (20.0, 5.0, "outward", 1.0, "lambda_max"),
+            (3.0, 3.0 * math.sqrt(3.0), "inward", 2.0, "lambda_max"),
+        )
+        for r0, b, direction, limit, status in cases:
+            with self.subTest(r0=r0, b=b, direction=direction):
+                positive = phys.integrate_photon_orbit(1.0, r0, b, limit, 0.01,
+                                                       direction=direction)
+                negative = phys.integrate_photon_orbit(1.0, r0, -b, limit, 0.01,
+                                                       direction=direction)
+                self.assertEqual(positive[2]["status"], status)
+                self.assertEqual(positive[0], negative[0])
+                self.assertEqual(positive[1], [-y for y in negative[1]])
+                self.assertEqual(positive[2]["delta_phi"], -negative[2]["delta_phi"])
+                for key in positive[2].keys() - {"delta_phi"}:
+                    self.assertEqual(positive[2][key], negative[2][key], key)
+
+    def test_local_bound_and_tangential_tolerance_are_symmetric(self):
+        for r0 in (2.5, 3.0, 6.0, 20.0):
+            bound = r0 * math.sqrt(r0 / (r0 - 2.0))
+            tolerance_edge = bound + 4.0 * math.ulp(bound)
+            for sign in (-1.0, 1.0):
+                with self.subTest(r0=r0, sign=sign):
+                    for b in (bound, tolerance_edge):
+                        phys.integrate_photon_orbit(1.0, r0, sign * b, 0.05, 0.01)
+                    outside = math.nextafter(tolerance_edge, math.inf)
+                    with self.assertRaisesRegex(ValueError, r"abs\(b\)"):
+                        phys.integrate_photon_orbit(1.0, r0, sign * outside, 0.05, 0.01)
+
+    def test_zero_of_either_sign_is_radial_for_both_initial_directions(self):
+        for direction in ("inward", "outward"):
+            positive = phys.integrate_photon_orbit(1.0, 20.0, 0.0, 2.0, 0.01,
+                                                   direction=direction)
+            negative = phys.integrate_photon_orbit(1.0, 20.0, -0.0, 2.0, 0.01,
+                                                   direction=direction)
+            self.assertEqual(positive, negative)
+            self.assertTrue(all(y == 0.0 for y in negative[1]))
+
+    def test_cli_accepts_negative_decimals_and_scientific_notation(self):
+        for args in (["--b", "-6"], ["--b", "-6e0"], ["--b=-6e0"],
+                     ["--b", "6", "--b", "-6e0"]):
+            with self.subTest(args=args):
+                result = run_cli(args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(parse_cli_status(result.stdout), "escaped")
+                self.assertRegex(result.stdout, r"Impact parameter b\s*:\s*-6")
+                self.assertRegex(result.stdout, r"Delta phi\s*:\s*-")
+        for bad in ("-inf", "-1e999", "-nan"):
+            with self.subTest(b=bad):
+                result = run_cli(["--b", bad])
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("b must be a finite real number", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+
+    def test_negative_b_survives_saved_plot_sidecar_and_cli_replay(self):
+        for b, r0, direction, status in ((-6.0, 20.0, "inward", "escaped"),
+                                          (-5.3, 2.5, "outward", "captured"),
+                                          (-1e-6, 20.0, "inward", "captured")):
+            with self.subTest(b=b), tempfile.TemporaryDirectory() as outdir:
+                result = run_cli(["--b", repr(b), "--r0", repr(r0),
+                                  "--direction", direction, "--outdir", outdir,
+                                  "--dpi", "60"])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                png, = Path(outdir).glob("*.png")
+                self.assertIn("photon_b-", png.name)
+                self.assertEqual(png.read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
+                sidecar = png.with_suffix(".provenance.txt")
+                text = sidecar.read_text(encoding="utf-8")
+                stored_b = TestProvenanceSidecar._parse_sidecar_field(text, "b")
+                self.assertEqual(stored_b, b)
+                self.assertLess(TestProvenanceSidecar._parse_sidecar_field(text, "delta_phi"), 0)
+                command = text.split("Reproduce with:\n", 1)[1].strip()
+                replay = run_cli(shlex.split(command)[2:])
+                self.assertEqual(replay.returncode, 0, replay.stderr)
+                self.assertEqual(parse_cli_status(replay.stdout), status)
+                self.assertRegex(replay.stdout, r"Delta phi\s*:\s*-")
+                console_command = re.search(r"^\s*python main\.py .*$", result.stdout, re.M)
+                self.assertIsNotNone(console_command)
+                self.assertEqual(shlex.split(console_command.group())[2:], shlex.split(command)[2:])
+
+
 class TestCoreSourceFreeOfAuditVocabulary(unittest.TestCase):
     """Audit2 Codex P2-6 (minimum-regressions item 10): keep the project
     policy enforced that development/audit history belongs ONLY in this

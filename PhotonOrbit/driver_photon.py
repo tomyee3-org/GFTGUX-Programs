@@ -34,6 +34,7 @@ def _print_summary(GM_over_c2, r0, b, lambda_max, d_lambda, dpi, lw, info):
     print(f"  GM_over_c2 (M)       : {GM_over_c2:.6g}")
     print(f"  Starting radius r0   : {r0:.6g}")
     print(f"  Impact parameter b   : {b:.6g}")
+    print(f"  Initial direction    : {info.get('direction', 'inward')}")
     print(f"  Event horizon r_s    : {info['r_s']:.6g}")
     print(f"  Photon sphere r_ph   : {info['r_photon']:.6g}")
     print(f"  Critical b (b_crit)  : {info['critical_b_infinity']:.6g}")
@@ -57,7 +58,7 @@ def _print_summary(GM_over_c2, r0, b, lambda_max, d_lambda, dpi, lw, info):
     print("  Reproduce this exact run with:")
     print(
         f"    python main.py --GM_over_c2 {GM_over_c2!r} --r0 {r0!r} "
-        f"--b {b!r} --lambda_max {lambda_max!r} --d_lambda {d_lambda!r} "
+        f"--b {b!r} --direction {info.get('direction', 'inward')} --lambda_max {lambda_max!r} --d_lambda {d_lambda!r} "
         f"--lw {lw!r} --dpi {dpi!r}"
     )
     print(sep)
@@ -72,11 +73,14 @@ def driver_photon_orbit(
     outdir=None,
     dpi=150,
     lw=1.5,
+    *,
+    direction="inward",
 ):
     """
     Run one photon-orbit calculation, print a run summary, and display the
     result. If `outdir` is given, also save a timestamped PNG there, in
-    addition to the on-screen display.
+    addition to the on-screen display. direction selects initial radial
+    motion ("inward" by default, or "outward"), not a permanent constraint.
     """
     dpi, lw = _validate_plot_inputs(dpi, lw)
 
@@ -84,6 +88,7 @@ def driver_photon_orbit(
         GM_over_c2=GM_over_c2,
         r0=r0,
         b=b,
+        direction=direction,
         lambda_max=lambda_max,
         d_lambda=d_lambda,
     )

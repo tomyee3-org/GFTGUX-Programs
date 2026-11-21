@@ -97,6 +97,7 @@ def _format_provenance(b, info, dpi, lw, GM_over_c2, r0, lambda_max, d_lambda):
         line("GM_over_c2", GM_over_c2),
         line("r0", r0),
         line("b", b),
+        line("direction", info.get("direction", "inward")),
         line("lambda_max", lambda_max),
         line("d_lambda", d_lambda),
         "",
@@ -114,8 +115,9 @@ def _format_provenance(b, info, dpi, lw, GM_over_c2, r0, lambda_max, d_lambda):
         lines.append("Reproduce with:")
         lines.append(
             "    python main.py --GM_over_c2 {0!r} --r0 {1!r} --b {2!r} "
-            "--lambda_max {3!r} --d_lambda {4!r} --lw {5!r} --dpi {6!r}".format(
-                GM_over_c2, r0, b, lambda_max, d_lambda, lw, dpi
+            "--direction {7} --lambda_max {3!r} --d_lambda {4!r} --lw {5!r} --dpi {6!r}".format(
+                GM_over_c2, r0, b, lambda_max, d_lambda, lw, dpi,
+                info.get("direction", "inward")
             )
         )
     else:
@@ -218,6 +220,9 @@ def plot_photon_orbit(x_values, y_values, b, info, outdir=None, dpi=150, lw=1.5,
     if not isinstance(lw, (int, float)) or isinstance(lw, bool) or not math.isfinite(lw) or lw <= 0.0:
         raise ValueError("lw must be a finite positive number.")
 
+    direction = info.get("direction", "inward")
+    if direction not in ("inward", "outward"):
+        raise ValueError("info['direction'] must be 'inward' or 'outward'.")
     r_s = info["r_s"]
     r_photon = info["r_photon"]
 
@@ -240,6 +245,7 @@ def plot_photon_orbit(x_values, y_values, b, info, outdir=None, dpi=150, lw=1.5,
     ax.set_ylabel("y (same length units as GM/c^2)")
     ax.set_title(f"Photon orbit around a Schwarzschild black hole (b = {b:.4g})")
     summary = (
+        f"initial direction: {direction}\n"
         f"status: {info['status']}\n"
         f"closest r: {info['closest_approach']:.5g}\n"
         f"Δφ: {info['delta_phi']:.5g} rad"
@@ -248,9 +254,9 @@ def plot_photon_orbit(x_values, y_values, b, info, outdir=None, dpi=150, lw=1.5,
     # crosses the lower-left corner, where an in-axes label hides its path.
     ax.annotate(summary, xy=(0.02, -0.21), xycoords="axes fraction",
                 va="top", ha="left", annotation_clip=False)
-    ax.legend(loc="upper right")
+    ax.legend(loc="best" if direction == "outward" else "upper right")
     ax.grid(True)
 
-    prefix = f"photon_b{b:.4g}_{info['status']}"
+    prefix = f"photon_b{b:.4g}_{info['status']}_{direction}"
     provenance = _format_provenance(b, info, dpi, lw, GM_over_c2, r0, lambda_max, d_lambda)
     _finish(fig, outdir, prefix, dpi, provenance=provenance)

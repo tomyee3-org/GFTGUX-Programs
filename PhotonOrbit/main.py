@@ -15,6 +15,12 @@ Examples
   # A scattering trajectory that escapes
   python main.py --b 6.0
 
+  # Its mirror image: clockwise rather than counterclockwise motion
+  python main.py --b -6.0
+
+  # Launch outward from between the horizon and photon sphere
+  python main.py --r0 2.5 --b 3 --direction outward
+
   # Near-critical whirling close to the photon sphere
   python main.py --b 5.205
 
@@ -23,6 +29,7 @@ Examples
 """
 
 import argparse
+import sys
 
 import physics_photon
 from driver_photon import driver_photon_orbit
@@ -53,9 +60,13 @@ def parse_args():
                    help="starting Schwarzschild radius; must lie outside "
                         "the event horizon, r0 > 2*GM_over_c2 (default 20.0)")
     g.add_argument("--b", type=float, default=5.0, metavar="LEN",
-                   help="nonnegative impact parameter b=L/E; must also "
-                        "permit a real initially ingoing radial velocity "
+                   help="signed impact parameter b=L/E: positive gives "
+                        "counterclockwise motion, negative clockwise; "
+                        "abs(b) must permit a real initial radial velocity "
                         "at r0 (default 5.0)")
+    g.add_argument("--direction", choices=("inward", "outward"), default="inward",
+                   help="initial radial direction; the ray may turn later "
+                        "(default inward)")
     g.add_argument("--lambda_max", type=float, default=200.0, metavar="LAMBDA",
                    help="maximum affine parameter to integrate (default 200.0)")
     g.add_argument("--d_lambda", type=float, default=0.01, metavar="LAMBDA",
@@ -73,7 +84,22 @@ def parse_args():
                    help="also save a timestamped PNG in PATH, in addition "
                         "to displaying it on screen (default: display only)")
 
-    return p.parse_args()
+    # argparse recognizes ordinary negative decimals as option values,
+    # but can mistake negative scientific notation (e.g. -6e0) for a flag.
+    # Attach numeric --b values with '=' before parsing so both spellings
+    # work, including repr-formatted values in reproduction commands.
+    argv = list(sys.argv[1:])
+    index = 0
+    while index + 1 < len(argv):
+        if argv[index] == "--b" and argv[index + 1].startswith("-"):
+            try:
+                float(argv[index + 1])
+            except ValueError:
+                pass
+            else:
+                argv[index:index + 2] = ["--b=" + argv[index + 1]]
+        index += 1
+    return p.parse_args(argv)
 
 
 def main():
@@ -83,6 +109,7 @@ def main():
             GM_over_c2=args.GM_over_c2,
             r0=args.r0,
             b=args.b,
+            direction=args.direction,
             lambda_max=args.lambda_max,
             d_lambda=args.d_lambda,
             outdir=args.outdir,
