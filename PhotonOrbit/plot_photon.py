@@ -29,7 +29,7 @@ def _reserve_unique_stem(outdir, prefix):
     overwrites with real image data.
 
     Two runs with the same impact parameter and outcome status (for
-    example the repeated d_lambda convergence runs of EXP-9) that both
+    example repeated runs at different d_lambda values) that both
     land in the same wall-clock second would otherwise collide on a plain
     timestamped name; appending "_2", "_3", ... resolves that.
 
@@ -66,13 +66,10 @@ def _format_provenance(b, info, dpi, lw, GM_over_c2, r0, lambda_max, d_lambda):
     Build the text written to a saved run's ``.provenance.txt`` sidecar.
 
     A saved PNG's on-figure annotation states only b, status, closest
-    approach and delta_phi -- not GM_over_c2, r0, lambda_max, d_lambda,
-    dpi, lw, or the program's version/build -- so the PNG alone cannot be
-    used to independently reconstruct the run that produced it. Every
-    value below is written with Python's repr() (the shortest string that
-    round-trips back to the exact same float), not the console's
-    human-readable .6g/.4g formatting, so copying a value out of this
-    file and back into the command line reproduces the exact physics
+    approach and delta_phi, along with initial direction. The PNG alone cannot be
+    used to independently reconstruct the run. Numeric inputs below use
+    Python's repr() for round-trip precision, and direction is unquoted
+    for use in the command line. These values preserve the exact physics
     inputs, including numerically sensitive near-separatrix cases where a
     six-significant-digit rounding of b changes the outcome. The
     "Reproduce with:" command line includes the physics parameters and
@@ -93,11 +90,11 @@ def _format_provenance(b, info, dpi, lw, GM_over_c2, r0, lambda_max, d_lambda):
         f"PhotonOrbit {info.get('model_version', '?')} "
         f"(build {info.get('build_id', '?')})",
         "",
-        "Physics parameters (repr precision; safe to copy back as CLI flags):",
+        "Physics parameters (round-trip numeric precision):",
         line("GM_over_c2", GM_over_c2),
         line("r0", r0),
         line("b", b),
-        line("direction", info.get("direction", "inward")),
+        f"    direction = {info.get('direction', 'inward')}",
         line("lambda_max", lambda_max),
         line("d_lambda", d_lambda),
         "",
@@ -227,9 +224,9 @@ def plot_photon_orbit(x_values, y_values, b, info, outdir=None, dpi=150, lw=1.5,
     r_photon = info["r_photon"]
 
     fig, ax = plt.subplots(figsize=(7, 7))
-    # Reserve room inside the displayed canvas for the diagnostic lines;
-    # saved files use a tight bounding box, but the screen does not.
-    fig.subplots_adjust(bottom=0.26)
+    # Keep the legend and diagnostics in a footer independent of the
+    # axes height, which changes with the trajectory's aspect ratio.
+    fig.subplots_adjust(left=0.15, bottom=0.29, top=0.88)
     ax.set_aspect("equal", "box")
     ax.plot(x_values, y_values, lw=lw, label="Photon trajectory")
 
@@ -241,22 +238,23 @@ def plot_photon_orbit(x_values, y_values, b, info, outdir=None, dpi=150, lw=1.5,
     )
     ax.add_patch(sphere)
 
-    ax.set_xlabel("x (same length units as GM/c^2)")
-    ax.set_ylabel("y (same length units as GM/c^2)")
-    ax.set_title(f"Photon orbit around a Schwarzschild black hole (b = {b:.4g})")
+    ax.set_xlabel("x [length units]")
+    ax.set_ylabel("y [length units]")
+    impact_label = f"{b:.10g}"
+    fig.suptitle(f"Photon orbit around a Schwarzschild black hole\n(b = {impact_label})",
+                 fontsize="large")
     summary = (
         f"initial direction: {direction}\n"
         f"status: {info['status']}\n"
         f"closest r: {info['closest_approach']:.5g}\n"
         f"Δφ: {info['delta_phi']:.5g} rad"
     )
-    # Put diagnostics under the data rectangle: a captured trajectory
-    # crosses the lower-left corner, where an in-axes label hides its path.
-    ax.annotate(summary, xy=(0.02, -0.21), xycoords="axes fraction",
-                va="top", ha="left", annotation_clip=False)
-    ax.legend(loc="best" if direction == "outward" else "upper right")
+    fig.text(0.15, 0.18, summary, va="top", ha="left")
+    handles, labels = ax.get_legend_handles_labels()
+    fig.legend(handles, labels, loc="upper right", bbox_to_anchor=(0.90, 0.18),
+               borderaxespad=0)
     ax.grid(True)
 
-    prefix = f"photon_b{b:.4g}_{info['status']}_{direction}"
+    prefix = f"photon_b{impact_label}_{info['status']}_{direction}"
     provenance = _format_provenance(b, info, dpi, lw, GM_over_c2, r0, lambda_max, d_lambda)
     _finish(fig, outdir, prefix, dpi, provenance=provenance)

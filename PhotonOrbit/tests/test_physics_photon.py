@@ -1355,7 +1355,7 @@ class TestExtremeInputRegressions(unittest.TestCase):
         # rather than surfacing as a RuntimeError from mid-integration
         # arithmetic. Either way, no raw OverflowError/ZeroDivisionError
         # reaches the caller.
-        with self.assertRaisesRegex(ValueError, "escape radius"):
+        with self.assertRaisesRegex(ValueError, "escape radius.*choose a smaller r0"):
             phys.integrate_photon_orbit(
                 GM_over_c2=1.0, r0=1e308, b=0.0, lambda_max=1.0, d_lambda=0.1,
             )
@@ -1834,13 +1834,23 @@ class TestPlotGuardrails(unittest.TestCase):
             for fig in figures:
                 fig.canvas.draw()
                 ax=fig.axes[0]
-                annotations=[artist for artist in ax.texts if 'status:' in artist.get_text()]
-                self.assertEqual(len(annotations),1)
-                annotation=annotations[0]
-                self.assertLess(annotation.get_position()[1],0.0)
-                self.assertFalse(annotation.get_annotation_clip())
-                text_box=annotation.get_window_extent(renderer=fig.canvas.get_renderer())
-                self.assertGreater(text_box.y0,0.0)  # every diagnostic line visible
+                renderer = fig.canvas.get_renderer()
+                annotations = [artist for artist in fig.texts if "status:" in artist.get_text()]
+                self.assertEqual(len(annotations), 1)
+                self.assertEqual(len(fig.legends), 1)
+                text_box = annotations[0].get_window_extent(renderer)
+                key_box = fig.legends[0].get_window_extent(renderer)
+                xlabel = ax.xaxis.label.get_window_extent(renderer)
+                for box in (text_box, key_box):
+                    self.assertGreaterEqual(box.y0, fig.bbox.y0)
+                    self.assertGreaterEqual(box.x0, fig.bbox.x0)
+                    self.assertLessEqual(box.x1, fig.bbox.x1)
+                    self.assertLess(box.y1, xlabel.y0)
+                    self.assertFalse(box.overlaps(ax.bbox))
+                self.assertFalse(text_box.overlaps(key_box))
+                ylabel = ax.yaxis.label.get_window_extent(renderer)
+                self.assertGreaterEqual(ylabel.x0, fig.bbox.x0)
+                self.assertLessEqual(ylabel.y1, fig.bbox.y1)
         finally:
             for fig in figures:
                 plotting.plt.close(fig)
@@ -1947,15 +1957,15 @@ class TestPlotGuardrails(unittest.TestCase):
             ax = fig.axes[0]
             captured["xlabel"] = ax.get_xlabel()
             captured["ylabel"] = ax.get_ylabel()
-            captured["title"] = ax.get_title()
-            captured["legend"] = [t.get_text() for t in ax.get_legend().get_texts()]
+            captured["title"] = next(t.get_text() for t in fig.texts if "b = " in t.get_text())
+            captured["legend"] = [t.get_text() for t in fig.legends[0].get_texts()]
 
         with mock.patch("matplotlib.pyplot.show", side_effect=fake_show):
-            plotting.plot_photon_orbit([1.0, 2.0], [0.0, 1.0], 5.0, self.VALID_INFO)
+            plotting.plot_photon_orbit([1.0, 2.0], [0.0, 1.0], 5.196153, self.VALID_INFO)
 
-        self.assertIn("GM/c^2", captured["xlabel"])
-        self.assertIn("GM/c^2", captured["ylabel"])
-        self.assertIn("b = 5", captured["title"])
+        self.assertIn("length units", captured["xlabel"])
+        self.assertIn("length units", captured["ylabel"])
+        self.assertIn("b = 5.196153)", captured["title"])
         self.assertIn("Event horizon", captured["legend"])
         self.assertIn("Photon sphere", captured["legend"])
         self.assertIn("Photon trajectory", captured["legend"])
@@ -2753,7 +2763,7 @@ class TestInitialDirection(unittest.TestCase):
             self.assertRegex(result.stdout,r"Initial direction\s*:\s*outward")
             sidecar,=Path(temp).glob("*.provenance.txt")
             text=sidecar.read_text()
-            self.assertIn("direction = 'outward'",text)
+            self.assertIn("    direction = outward", text.splitlines())
             command=text.split("Reproduce with:\n",1)[1].strip()
             self.assertIn("--direction outward",command)
             replay=run_cli(shlex.split(command)[2:])

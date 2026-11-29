@@ -7,7 +7,7 @@ geodesics in the equatorial plane of Schwarzschild spacetime.
 
 import math
 
-MODEL_VERSION = "1.7.1"
+MODEL_VERSION = "1.8.0"
 
 
 #: The exact source files this build identifier covers: a documentation-only
@@ -83,7 +83,7 @@ def radial_acceleration(r, L, GM_over_c2):
 
     Algebraically identical to (L²/r³)(1-3M/r), but computed as q=L/r
     first so that a single scale change in r, L, and GM_over_c2 together
-    (as EXP-6 exercises) does not force the intermediate r³ or L² to
+    does not force the intermediate r³ or L² to
     underflow or overflow before the final division, even when the final
     result itself is representable.
 
@@ -181,20 +181,10 @@ def rk4_step(r, v_r, phi, L, GM_over_c2, d_lambda):
     )
 
 
-def _require_finite_derived(name, value):
-    """Validate a quantity DERIVED from already-validated inputs (r_s,
-    r_photon, escape_radius, critical_b_infinity). These are simple
-    products/roots of finite inputs and are finite for every ordinary
-    input, but an extreme-enough GM_over_c2 (for example 1e308) can still
-    push a derived multiple of it past float range; report that the same
-    way as any other out-of-range input rather than letting a non-finite
-    value silently reach the returned diagnostics or the integrator.
-    """
+def _require_finite_derived(name, value, input_name):
+    """Reject overflow in a derived quantity and name the input to reduce."""
     if not math.isfinite(value):
-        raise ValueError(
-            f"{name} is not finite for the given GM_over_c2; choose a "
-            "smaller GM_over_c2 for this program's geometric-unit scale."
-        )
+        raise ValueError(f"{name} is not finite; choose a smaller {input_name}.")
 
 
 def integrate_photon_orbit(GM_over_c2, r0, b, lambda_max, d_lambda, *,
@@ -236,10 +226,10 @@ def integrate_photon_orbit(GM_over_c2, r0, b, lambda_max, d_lambda, *,
     r_s = 2.0 * GM_over_c2
     r_photon = 3.0 * GM_over_c2
     critical_b_infinity = 3.0 * math.sqrt(3.0) * GM_over_c2
-    _require_finite_derived("r_s (2*GM_over_c2)", r_s)
-    _require_finite_derived("r_photon (3*GM_over_c2)", r_photon)
+    _require_finite_derived("r_s (2*GM_over_c2)", r_s, "GM_over_c2")
+    _require_finite_derived("r_photon (3*GM_over_c2)", r_photon, "GM_over_c2")
     _require_finite_derived("the critical impact parameter (3*sqrt(3)*GM_over_c2)",
-                             critical_b_infinity)
+                             critical_b_infinity, "GM_over_c2")
     if r0 <= r_s:
         raise ValueError(f"r0 must be outside the event horizon (r0 > {r_s:g}).")
     if lambda_max <= 0.0:
@@ -265,7 +255,7 @@ def integrate_photon_orbit(GM_over_c2, r0, b, lambda_max, d_lambda, *,
     E = 1.0
     L = b
     escape_radius = 2.0 * r0
-    _require_finite_derived("the escape radius (2*r0)", escape_radius)
+    _require_finite_derived("the escape radius (2*r0)", escape_radius, "r0")
 
     # The local kinematic bound: the largest abs(b) for which an initially
     # inward, outward or exactly tangential null geodesic exists at r0. Compared
@@ -276,11 +266,10 @@ def integrate_photon_orbit(GM_over_c2, r0, b, lambda_max, d_lambda, *,
     # rounded) radicand expression happens to need. r0*sqrt(r0/(r0-r_s))
     # is used rather than the algebraically equivalent r0/sqrt(1-r_s/r0)
     # because it reaches the bit-identical representable value as
-    # 3*sqrt(3)*GM_over_c2 at EXP-7's r0=3*GM_over_c2, rather than one
-    # ulp below it. A few ulps of tolerance is kept anyway, since EXP-10
-    # documents the algebraically-equivalent-but-not-bit-identical
-    # r0/sqrt(1-r_s/r0) form for its own tangential-launch values, which
-    # can land one ulp to either side of this formula's result.
+    # 3*sqrt(3)*GM_over_c2 at r0=3*GM_over_c2, rather than one
+    # ulp below it. A few ulps of tolerance is kept anyway, since the
+    # equivalent r0/sqrt(1-r_s/r0) form used for tangential launches can
+    # land one ulp to either side of this formula's result.
     b_max = r0 * math.sqrt(r0 / (r0 - r_s))
     if abs(b) > b_max + 4.0 * math.ulp(b_max):
         raise ValueError(
