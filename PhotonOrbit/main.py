@@ -57,7 +57,7 @@ def parse_args():
                    help="gravitational length GM/c^2 [length units]; must "
                         "be greater than zero (default 1.0)")
     g.add_argument("--r0", type=float, default=20.0, metavar="LEN",
-                   help="starting Schwarzschild radius; must lie outside "
+                   help="starting radial coordinate; must lie outside "
                         "the event horizon, r0 > 2*GM_over_c2 (default 20.0)")
     g.add_argument("--b", type=float, default=5.0, metavar="LEN",
                    help="signed impact parameter b=L/E: positive gives "

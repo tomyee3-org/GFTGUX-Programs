@@ -31,29 +31,24 @@ def _print_summary(GM_over_c2, r0, b, lambda_max, d_lambda, dpi, lw, info):
         f"(build {phys.BUILD_ID}) -- Run Summary"
     )
     print(sep)
-    print(f"  GM_over_c2 (M)       : {GM_over_c2:.6g}")
-    print(f"  Starting radius r0   : {r0:.6g}")
-    print(f"  Impact parameter b   : {b:.6g}")
+    print(f"  GM_over_c2 (M)       : {GM_over_c2!r}")
+    print(f"  Starting radius r0   : {r0!r}")
+    print(f"  Impact parameter b   : {b!r}")
     print(f"  Initial direction    : {info.get('direction', 'inward')}")
-    print(f"  Event horizon r_s    : {info['r_s']:.6g}")
-    print(f"  Photon sphere r_ph   : {info['r_photon']:.6g}")
-    print(f"  Critical b (b_crit)  : {info['critical_b_infinity']:.6g}")
+    print(f"  Event horizon r_s    : {info['r_s']!r}")
+    print(f"  Photon sphere r_ph   : {info['r_photon']!r}")
+    print(f"  Critical b (b_crit)  : {info['critical_b_infinity']!r}")
     print(f"  Status               : {info['status']}")
-    print(f"  Closest approach     : {info['closest_approach']:.6g}")
-    print(f"  Delta phi            : {info['delta_phi']:.6g} rad")
-    print(f"  Affine parameter     : {info['lambda_final']:.6g}  (of {lambda_max:.6g} requested)")
-    print(f"  RK4 step size d_lambda: {d_lambda:.6g}")
+    print(f"  Closest approach     : {info['closest_approach']!r}")
+    print(f"  Delta phi            : {info['delta_phi']!r} rad")
+    print(f"  Affine parameter     : {info['lambda_final']!r}  (of {lambda_max!r} requested)")
+    print(f"  RK4 step size d_lambda: {d_lambda!r}")
     print(f"  RK4 steps taken      : {info['steps']:,}")
     print(sep)
-    # The fields above are rounded to 6 significant digits for
-    # readability, which is not enough to round-trip a numerically
-    # sensitive near-separatrix b (e.g. the exact circular orbit at
-    # b=3*sqrt(3)) back into the program unchanged. repr() below is the
-    # shortest string that reconstructs the exact float, so this command
-    # line reproduces this run's exact physics inputs and PhotonOrbit's
-    # own two rendering options (dpi, lw), not an approximation of them;
-    # it does not fix or record Matplotlib's own defaults (fonts, colors,
-    # version), so a regenerated PNG is not guaranteed byte-identical.
+    # Summary numbers and this command use repr precision, preserving the
+    # exact float values for numerical comparisons and reproducible inputs.
+    # The command also collects the rendering settings; Matplotlib's own
+    # environment and defaults are not fixed, so pixels can vary by machine.
     # Add --outdir yourself to also save a new copy.
     print("  Reproduce this exact run with:")
     print(

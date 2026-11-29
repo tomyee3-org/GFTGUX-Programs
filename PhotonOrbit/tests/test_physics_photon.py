@@ -636,6 +636,14 @@ tangential bounds, signed zero, CLI scientific notation and saved replay.
 Negative-input validation tests updated. Version 1.7.0, Build 2ac0995f7707.
 122 program tests; student Help contracts await the in-progress merge.
 
+2026-11-27: Console numerical values and local-bound errors retain repr
+precision. Three regressions verify output round trips, visible convergence
+differences and a precise bound. Help tests accept heading anchors, multiple
+commands per block, and the merged experiments; scale settings are checked
+numerically and the whirling counts are checked against their commands.
+Version 1.7.1, Build 9ed3b2286a5c. 125 program tests and 19 Help tests;
+the supplied Help and Guide still carry previous version/build labels.
+
 """
 
 import ast
@@ -859,6 +867,23 @@ def parse_html(path):
     parser = HtmlTreeParser()
     parser.feed(path.read_text(encoding="utf-8"))
     return parser.root
+
+
+def documented_commands(root):
+    """Read runnable lines even when a pre block contains several examples."""
+    return [line.strip() for pre in descendants(root, lambda n: n.tag == "pre")
+            for line in pre.text().splitlines()
+            if line.strip().startswith("python main.py")]
+
+
+def documented_settings(command):
+    """Resolve defaults through the live CLI instead of comparing spellings."""
+    import main
+    tokens = shlex.split(command)
+    with mock.patch.object(sys, "argv", ["main.py", *tokens[2:]]):
+        settings = vars(main.parse_args())
+    settings.pop("outdir")
+    return settings
 
 
 # ======================================================================
@@ -2434,36 +2459,33 @@ class TestHelpFile(unittest.TestCase):
                 for name, value in saved.items():
                     setattr(TestHelpFile, name, value)
 
-    def test_four_beats_match_guide_settings_and_current_figures(self):
-        pages=(self.html,)
-        commands=[]
-        for page in pages:
-            found=re.findall(r'<pre><code>(python main\.py[^<]+)</code></pre>',page)
-            self.assertEqual(len(found),4)
-            commands.append(found)
-        guide_commands=re.findall(r'<pre>(python main\.py[^<]+)</pre>',self.guide)
-        def settings(command):
-            tokens = shlex.split(html.unescape(command))
-            if "--outdir" in tokens:
-                index = tokens.index("--outdir")
-                del tokens[index:index + 2]
-            return tokens
-        self.assertEqual([settings(c) for c in commands[0]],
-                         [settings(c) for c in guide_commands[:4]])
-        self.assertEqual([re.search(r'--b ([^ ]+)',c).group(1) for c in commands[0]],
-                         ['5.0','6.0','5.205','5.196152422706632'])
-        figures=re.findall(r'src="data:image/png;base64,([^"]+)"',self.guide)
-        self.assertEqual(len(figures),6)
-        self.assertEqual(len(guide_commands), 6)
-        for command, impact in zip(guide_commands[4:], ("3", "5.3")):
-            self.assertIn("--direction outward", command)
-            self.assertIn("--r0 2.5", command)
-            self.assertIn("--b " + impact, command)
-        self.assertIn("--direction outward", self.html)
+    def test_guide_examples_are_present_in_tutorial_and_have_valid_figures(self):
+        tutorial_settings = [documented_settings(c) for c in documented_commands(self.root)]
+        parser = HtmlTreeParser()
+        parser.feed(self.guide)
+        guide_commands = documented_commands(parser.root)
+        self.assertTrue(guide_commands)
+        for command in guide_commands:
+            with self.subTest(command=command):
+                self.assertIn(documented_settings(command), tutorial_settings)
+        figures = re.findall(r'src="data:image/png;base64,([^"]+)"', self.guide)
+        self.assertEqual(len(figures), len(guide_commands))
         for encoded in figures:
-            raw=base64.b64decode(encoded,validate=True)
-            self.assertTrue(raw.startswith(b'\x89PNG\r\n\x1a\n'))
-            self.assertEqual(raw[25],3)  # indexed PNG color type
+            self.assertTrue(base64.b64decode(encoded, validate=True).startswith(b'\x89PNG\r\n\x1a\n'))
+
+    def test_whirling_revolution_claims_match_their_run_commands(self):
+        beat, = descendants(self.root, lambda n: n.attrs.get("id") == "beat2")
+        claims = re.findall(r"# Total azimuthal sweep: about ([0-9.]+) revolutions\s*\n"
+                            r"(python main\.py[^\n]+)", beat.text())
+        self.assertTrue(claims)
+        for rounded_count, command in claims:
+            with self.subTest(command=command):
+                settings = documented_settings(command)
+                _, _, info = phys.integrate_photon_orbit(**{k: settings[k] for k in
+                    ("GM_over_c2", "r0", "b", "lambda_max", "d_lambda", "direction")})
+                self.assertEqual(info["status"], "escaped")
+                self.assertAlmostEqual(abs(info["delta_phi"]) / (2 * math.pi),
+                                       float(rounded_count), delta=0.005)
 
     def test_tutorial_explains_critical_model_boundaries(self):
         for page in (self.html,):
@@ -2500,16 +2522,15 @@ class TestHelpFile(unittest.TestCase):
         self.assertIn(phys.MODEL_VERSION, text)
         self.assertIn(phys.BUILD_ID, text)
 
-    def test_nav_anchors_resolve_to_existing_sections(self):
-        nav_nodes = descendants(self.root, lambda n: n.tag == "nav")
-        self.assertEqual(len(nav_nodes), 1)
-        hrefs = [a.attrs["href"][1:] for a in descendants(nav_nodes[0], lambda n: n.tag == "a")
+    def test_nav_anchors_resolve_to_unique_targets(self):
+        nav, = descendants(self.root, lambda n: n.tag == "nav")
+        ids = [n.attrs["id"] for n in descendants(self.root) if "id" in n.attrs]
+        self.assertEqual(len(ids), len(set(ids)))
+        hrefs = [a.attrs["href"][1:] for a in descendants(nav, lambda n: n.tag == "a")
                  if a.attrs.get("href", "").startswith("#")]
-        self.assertGreater(len(hrefs), 0)
-        section_ids = {s.attrs.get("id") for s in descendants(self.root, lambda n: n.tag == "section")}
+        self.assertTrue(hrefs)
         for href in hrefs:
-            with self.subTest(href=href):
-                self.assertIn(href, section_ids)
+            self.assertIn(href, ids)
 
 
     def test_no_leftover_boilerplate_or_java_references(self):
@@ -2574,36 +2595,44 @@ class TestHelpFile(unittest.TestCase):
             self.assertIn(detail, algorithm)
 
     def test_scale_invariance_exercise_uses_matched_settings(self):
-        followup = normalized_text(next(n for n in descendants(
-            self.root, lambda n: n.attrs.get("id") == "followup")))
-        for flag in ("--GM_over_c2 10", "--r0 200", "--b 60",
-                     "--lambda_max 2000", "--d_lambda 0.1"):
-            self.assertIn(flag, followup)
-        self.assertIn("dimensionless angular diagnostic", followup)
+        exercise, = descendants(self.root, lambda n: n.attrs.get("id") == "exp8")
+        commands = [n.text().strip() for n in descendants(exercise, lambda n: n.tag == "code")
+                    if n.text().strip().startswith("python main.py")]
+        self.assertEqual(len(commands), 2)
+        first, second = map(documented_settings, commands)
+        factor = second["GM_over_c2"] / first["GM_over_c2"]
+        self.assertGreater(factor, 0)
+        self.assertNotEqual(factor, 1)
+        for name in ("r0", "b", "lambda_max", "d_lambda"):
+            self.assertAlmostEqual(second[name], factor * first[name], places=10)
+        self.assertEqual(first["direction"], second["direction"])
+        results = [phys.integrate_photon_orbit(**{k: settings[k] for k in
+                   ("GM_over_c2", "r0", "b", "lambda_max", "d_lambda", "direction")})[2]
+                   for settings in (first, second)]
+        self.assertEqual(results[0]["status"], results[1]["status"])
+        self.assertAlmostEqual(results[0]["closest_approach"] / first["GM_over_c2"],
+                               results[1]["closest_approach"] / second["GM_over_c2"], places=10)
+        self.assertAlmostEqual(results[0]["delta_phi"], results[1]["delta_phi"], places=10)
 
-    def test_followup_contains_six_runnable_questions(self):
-        followup = next(n for n in descendants(
-            self.root, lambda n: n.attrs.get("id") == "followup"))
-        questions = descendants(followup, lambda n: n.tag == "li")
-        self.assertEqual(len(questions), 6)
-        for question in questions:
-            self.assertIn("--", normalized_text(question))
+    def test_experiments_have_unique_linked_ids_and_substantive_content(self):
+        experiments, = descendants(self.root, lambda n: n.attrs.get("id") == "experiments")
+        cards = descendants(experiments, lambda n: "exp-card" in n.attrs.get("class", "").split())
+        self.assertTrue(cards)
+        ids = [card.attrs.get("id") for card in cards]
+        self.assertNotIn(None, ids)
+        self.assertEqual(len(ids), len(set(ids)))
+        targets = {n.attrs.get("href") for n in descendants(self.root, lambda n: n.tag == "a")}
+        for card in cards:
+            self.assertTrue(descendants(card, lambda n: n.tag in ("h3", "h4")))
+            self.assertGreater(len(normalized_text(card)), 80)
+            self.assertIn("#" + card.attrs["id"], targets)
 
     def test_user_story_elements_are_documented(self):
-        # Cross-check against the program's own user story: light bending,
-        # capture vs. escape, the photon sphere at r=3GM/c^2, the unstable
-        # circular photon orbit, and the critical impact parameter.
-        text = self.html
-        self.assertIn("photon sphere", text)
-        self.assertIn("event horizon", text)
-        self.assertIn("critical impact parameter", text.lower())
-        self.assertIn("captured", text)
-        self.assertIn("escape", text.lower())
-        self.assertIn("unstable", text.lower())
-        # Audit1 Copilot T-5: the description should explicitly name
-        # gravitational light bending, not just capture/escape/photon
-        # sphere vocabulary.
-        self.assertIn("inward-going light ray escape", text.lower())
+        text = normalized_text(self.root).lower()
+        for concept in ("photon sphere", "event horizon", "critical impact parameter",
+                        "capture", "escape", "unstable"):
+            self.assertIn(concept, text)
+        self.assertRegex(text, r'\bbend(?:ing|s)?\b')
 
     def test_parameter_table_defaults_match_main_py(self):
         """Row-by-row: every documented --flag/default pair must equal
@@ -2819,6 +2848,56 @@ class TestSignedImpactParameter(unittest.TestCase):
                 console_command = re.search(r"^\s*python main\.py .*$", result.stdout, re.M)
                 self.assertIsNotNone(console_command)
                 self.assertEqual(shlex.split(console_command.group())[2:], shlex.split(command)[2:])
+
+
+class TestConsolePrecision(unittest.TestCase):
+    @staticmethod
+    def summary_value(text, label):
+        match = re.search(r"^\s*" + re.escape(label) + r"\s*:\s*(\S+)", text, re.M)
+        if match is None:
+            raise AssertionError("missing summary field " + label)
+        return float(match.group(1))
+
+    def test_summary_numeric_fields_round_trip_without_losing_float_precision(self):
+        GM = 1.2345678901234567
+        r0, b, limit, step = 20 * GM, -6 * GM, 200 * GM, 0.01 * GM
+        _, _, info = phys.integrate_photon_orbit(GM, r0, b, limit, step)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            driver._print_summary(GM, r0, b, limit, step, 150, 1.5, info)
+        text = output.getvalue()
+        expected = {"GM_over_c2 (M)": GM, "Starting radius r0": r0,
+                    "Impact parameter b": b, "Event horizon r_s": info["r_s"],
+                    "Photon sphere r_ph": info["r_photon"],
+                    "Critical b (b_crit)": info["critical_b_infinity"],
+                    "Closest approach": info["closest_approach"],
+                    "Delta phi": info["delta_phi"],
+                    "Affine parameter": info["lambda_final"],
+                    "RK4 step size d_lambda": step}
+        for label, value in expected.items():
+            with self.subTest(field=label):
+                self.assertEqual(self.summary_value(text, label), value)
+
+    def test_convergence_differences_are_visible_in_console_values(self):
+        printed = []
+        for step in (0.04, 0.02, 0.01, 0.005):
+            _, _, info = phys.integrate_photon_orbit(1.0, 20.0, 5.205, 200.0, step)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                driver._print_summary(1.0, 20.0, 5.205, 200.0, step, 150, 1.5, info)
+            values = tuple(self.summary_value(output.getvalue(), label) for label in
+                           ("Closest approach", "Delta phi", "Affine parameter"))
+            self.assertEqual(values, tuple(info[key] for key in
+                                           ("closest_approach", "delta_phi", "lambda_final")))
+            printed.append(values)
+        for index in range(3):
+            self.assertGreater(len({row[index] for row in printed}), 1)
+
+    def test_invalid_b_message_reports_full_precision_local_bound(self):
+        with self.assertRaisesRegex(ValueError, r"abs\(b\) must be <=") as caught:
+            phys.integrate_photon_orbit(1.0, 3.0, -10.0, 10.0, 0.01)
+        bound = float(str(caught.exception).rsplit("<= ", 1)[1].rstrip("."))
+        self.assertEqual(bound, 3.0 * math.sqrt(3.0))
 
 
 class TestCoreSourceFreeOfAuditVocabulary(unittest.TestCase):

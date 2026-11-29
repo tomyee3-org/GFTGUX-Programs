@@ -7,7 +7,7 @@ geodesics in the equatorial plane of Schwarzschild spacetime.
 
 import math
 
-MODEL_VERSION = "1.7.0"
+MODEL_VERSION = "1.7.1"
 
 
 #: The exact source files this build identifier covers: a documentation-only
@@ -285,7 +285,7 @@ def integrate_photon_orbit(GM_over_c2, r0, b, lambda_max, d_lambda, *,
     if abs(b) > b_max + 4.0 * math.ulp(b_max):
         raise ValueError(
             "The requested b is incompatible with a real initial radial velocity "
-            f"at r0={r0:g}. For these parameters, abs(b) must be <= {b_max:.8g}."
+            f"at r0={r0:g}. For these parameters, abs(b) must be <= {b_max!r}."
         )
 
     # Ratio-first, matching radial_acceleration()/dphi_dlambda(): forming
