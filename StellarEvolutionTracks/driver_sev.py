@@ -4,8 +4,8 @@ driver_sev.py
 Orchestration layer for StellarEvolutionTracks.
 
 The driver validates the presentation-level inputs, dispatches to the
-requested physics calculation, prints a run summary, writes an optional
-CSV data file, and hands the result to the plotting layer.
+requested physics calculation, prints a run summary, writes optional CSV
+data files with that summary, and hands the result to the plotting layer.
 """
 
 import csv
@@ -191,7 +191,7 @@ def _provenance(mode, kw):
     return lines
 
 
-def _write_csv(csvdir, prefix, header, rows, comments=()):
+def _write_csv(csvdir, prefix, header, rows, comments=(), *, console_summary=()):
     os.makedirs(csvdir, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     path = os.path.join(csvdir, f"{prefix}_{stamp}.csv")
@@ -207,6 +207,10 @@ def _write_csv(csvdir, prefix, header, rows, comments=()):
     with open(path, "w", newline="", encoding="utf-8") as fh:
         for line in comments:
             fh.write(f"# {line}\n")
+        if console_summary:
+            fh.write("#\n# Console output (run summary):\n")
+            for line in console_summary:
+                fh.write(f"# {line}\n")
         writer = csv.writer(fh)
         writer.writerow(header)
         writer.writerows(rows)
@@ -242,37 +246,37 @@ TRACK_HEADER = ["M_Msun", "age_Gyr", "phase", "X_c", "Mcore_Msun", "mu_eff",
 # ======================================================================
 # Summary printers
 # ======================================================================
-def _head(title):
-    print(SEP)
-    print(
+def _head(title, emit):
+    emit(SEP)
+    emit(
         f"  StellarEvolutionTracks {phys.MODEL_VERSION} "
         f"(build {phys.BUILD_ID}) — {title}"
     )
-    print(SEP)
+    emit(SEP)
 
 
-def _print_wrapped(text, indent="        "):
+def _print_wrapped(text, emit, indent="        "):
     line = indent
     for word in text.strip().split():
         if len(line) + len(word) + 1 > W:
-            print(line)
+            emit(line)
             line = indent + word
         else:
             line = f"{line} {word}" if line.strip() else line + word
     if line.strip():
-        print(line)
+        emit(line)
 
 
-def _print_warnings(s):
+def _print_warnings(s, emit):
     """Print any model-validity warnings raised by the physics layer."""
     notes = s.get("warnings") or []
     details = s.get("warnings_detail") or []
     if not notes and not details:
         return
     if notes:
-        print("  NOTES ON THIS RUN")
+        emit("  NOTES ON THIS RUN")
         for note in notes:
-            _print_wrapped(note)
+            _print_wrapped(note, emit)
     if details:
         # warnings_detail records WHY each individual failed model was
         # dropped (a bisection bracket failure, an interior RK4 failure,
@@ -282,191 +286,208 @@ def _print_warnings(s):
         # actually prints them -- the aggregate warning above only
         # summarizes how many failed and, in the neutron-star case,
         # roughly why.
-        print("  PER-MODEL FAILURE DETAIL"
-              f" ({len(details)} of the requested points did not converge)")
+        emit("  PER-MODEL FAILURE DETAIL"
+             f" ({len(details)} of the requested points did not converge)")
         for entry in details:
-            _print_wrapped(entry)
-    print(SEP)
+            _print_wrapped(entry, emit)
+    emit(SEP)
 
 
-def _print_track_summary(s):
-    _head("single-star evolution")
-    print(f"  Mass                : {s['m_msun']:.3f}  Msun")
-    print(f"  Composition         : X = {s['X']:.3f},  Y = {s['Y']:.3f},  Z = {s['Z']:.4f}")
-    print(f"  Envelope mu         : {s['mu_env']:.4f}")
-    print(f"  Burning / opacity   : {s['burning']} (nu = {s['nu']:.0f}) / {s['opacity']}"
-          f"  (a = {s['kappa_a']:.1f}, b = {s['kappa_b']:.1f})")
-    print(f"  Homology exponents  : L ~ mu^{s['e_L_mu']:.3f} M^{s['e_L_M']:.3f},"
-          f"   R ~ mu^{s['p_R_mu']:.3f} M^{s['q_R_M']:.3f}")
-    print(f"  Core fraction q_c   : {s['qc']:.4f}"
-          f"   (core weight w = {s['core_weight']:.3f},"
-          f" expansion = {s['expansion']:.2f})")
-    print(SEP)
-    print(f"  ZAMS                : L = {s['L_zams']:.4g} Lsun,"
-          f"  R = {s['R_zams']:.4g} Rsun,  Teff = {s['T_zams']:.0f} K")
+def _print_track_summary(s, emit):
+    _head("single-star evolution", emit)
+    emit(f"  Mass                : {s['m_msun']:.3f}  Msun")
+    emit(f"  Composition         : X = {s['X']:.3f},  Y = {s['Y']:.3f},  Z = {s['Z']:.4f}")
+    emit(f"  Envelope mu         : {s['mu_env']:.4f}")
+    emit(f"  Burning / opacity   : {s['burning']} (nu = {s['nu']:.0f}) / {s['opacity']}"
+         f"  (a = {s['kappa_a']:.1f}, b = {s['kappa_b']:.1f})")
+    emit(f"  Homology exponents  : L ~ mu^{s['e_L_mu']:.3f} M^{s['e_L_M']:.3f},"
+         f"   R ~ mu^{s['p_R_mu']:.3f} M^{s['q_R_M']:.3f}")
+    emit(f"  Core fraction q_c   : {s['qc']:.4f}"
+         f"   (core weight w = {s['core_weight']:.3f},"
+         f" expansion = {s['expansion']:.2f})")
+    emit(SEP)
+    emit(f"  ZAMS                : L = {s['L_zams']:.4g} Lsun,"
+         f"  R = {s['R_zams']:.4g} Rsun,  Teff = {s['T_zams']:.0f} K")
     if s["truncated"]:
-        print(f"  Integration stopped : t_max = {s['t_stop_gyr']:.4g} Gyr,"
-              " still on the main sequence")
-        print(f"  MS lifetime         : not reached; t_MS > {s['t_stop_gyr']:.4g} Gyr")
-        print(f"  Central X_c at stop : {s['Xc_end']:.4f}"
-              f"   (started at {s['X']:.3f})")
-        print(f"  Helium core at stop : {s['mc_end']:.4f}  Msun"
-              f"   (core efficiency {s['core_efficiency']:.2f})")
+        emit(f"  Integration stopped : t_max = {s['t_stop_gyr']:.4g} Gyr,"
+             " still on the main sequence")
+        emit(f"  MS lifetime         : not reached; t_MS > {s['t_stop_gyr']:.4g} Gyr")
+        emit(f"  Central X_c at stop : {s['Xc_end']:.4f}"
+             f"   (started at {s['X']:.3f})")
+        emit(f"  Helium core at stop : {s['mc_end']:.4f}  Msun"
+             f"   (core efficiency {s['core_efficiency']:.2f})")
     else:
-        print(f"  TAMS                : L = {s['L_tams']:.4g} Lsun,"
-              f"  Teff = {s['T_tams']:.0f} K")
-        print(f"  MS lifetime         : {s['t_ms_gyr']:.4g}  Gyr")
-        print(f"  Helium core at TAMS : {s['mc_tams']:.4f}  Msun"
-              f"   (core efficiency {s['core_efficiency']:.2f})")
+        emit(f"  TAMS                : L = {s['L_tams']:.4g} Lsun,"
+             f"  Teff = {s['T_tams']:.0f} K")
+        emit(f"  MS lifetime         : {s['t_ms_gyr']:.4g}  Gyr")
+        emit(f"  Helium core at TAMS : {s['mc_tams']:.4f}  Msun"
+             f"   (core efficiency {s['core_efficiency']:.2f})")
     if s["post_ms"]:
-        print(f"  Post-MS regime      : {s['post_regime']}")
-        print(f"  Post-MS duration    : {s['t_post_gyr']:.4g}  Gyr")
-        print(f"  Ends at             : {s['phase_end']}")
-        print(f"  Core mass at end    : {s['mc_ign']:.4f}  Msun")
-        print(f"  Luminosity at end   : {s['L_tip']:.5g}  Lsun")
-        print(f"  Total age at end    : {s['t_total_gyr']:.4g}  Gyr")
+        emit(f"  Post-MS regime      : {s['post_regime']}")
+        emit(f"  Post-MS duration    : {s['t_post_gyr']:.4g}  Gyr")
+        emit(f"  Ends at             : {s['phase_end']}")
+        emit(f"  Core mass at end    : {s['mc_ign']:.4f}  Msun")
+        emit(f"  Luminosity at end   : {s['L_tip']:.5g}  Lsun")
+        emit(f"  Total age at end    : {s['t_total_gyr']:.4g}  Gyr")
     elif s["truncated"]:
-        print("  Post-MS             : not computed (no TAMS was reached)")
+        emit("  Post-MS             : not computed (no TAMS was reached)")
     else:
-        print("  Post-MS             : not computed")
-    print(SEP)
-    print(f"  Schematic remnant   : {s['remnant_kind']}"
-          f",  about {s['remnant_msun']:.3f} Msun")
-    print(f"                        ({s['remnant_note']})")
+        emit("  Post-MS             : not computed")
+    emit(SEP)
+    emit(f"  Schematic remnant   : {s['remnant_kind']}"
+         f",  about {s['remnant_msun']:.3f} Msun")
+    emit(f"                        ({s['remnant_note']})")
     if s["remnant_basis"] == "this track's own post-main-sequence integration":
-        print("  This remnant comes from the track's OWN post-main-sequence")
-        print("  integration reaching this schematic model's core-mass cap, not")
-        print("  from the generic initial-mass-only classification below.")
+        emit("  This remnant comes from the track's OWN post-main-sequence")
+        emit("  integration reaching this schematic model's core-mass cap, not")
+        emit("  from the generic initial-mass-only classification below.")
     elif s["helium_ignition"]:
-        print("  The track above stops at helium ignition.  The remnant is a")
-        print("  classification from the initial mass, not an integrated result.")
+        emit("  The track above stops at helium ignition.  The remnant is a")
+        emit("  classification from the initial mass, not an integrated result.")
     else:
-        print("  The remnant is a classification from the initial mass, not an")
-        print("  integrated result: this track did not reach helium ignition.")
-    print(f"  Track points        : {s['n_points']:,}")
-    print(SEP)
-    _print_warnings(s)
+        emit("  The remnant is a classification from the initial mass, not an")
+        emit("  integrated result: this track did not reach helium ignition.")
+    emit(f"  Track points        : {s['n_points']:,}")
+    emit(SEP)
+    _print_warnings(s, emit)
 
 
-def _print_hr_summary(s):
-    _head("HR-diagram track grid")
-    print(f"  Composition         : X = {s['X']:.3f},  Z = {s['Z']:.4f}")
-    print(f"  Tracks              : {s['n_tracks']}")
-    print(f"  Isochrones          : {s['n_isochrones']}"
-          + (f"  at {', '.join(f'{a:g}' for a in s['isochrone_ages'])} Gyr"
-             if s["n_isochrones"] else ""))
-    print(SEP)
-    print(f"  {'M [Msun]':>10}  {'t_MS [Gyr]':>13}  {'t_end [Gyr]':>12}")
+def _print_hr_summary(s, emit):
+    _head("HR-diagram track grid", emit)
+    emit(f"  Composition         : X = {s['X']:.3f},  Z = {s['Z']:.4f}")
+    emit(f"  Tracks              : {s['n_tracks']}")
+    emit(f"  Isochrones          : {s['n_isochrones']}"
+         + (f"  at {', '.join(f'{a:g}' for a in s['isochrone_ages'])} Gyr"
+            if s["n_isochrones"] else ""))
+    emit(SEP)
+    emit(f"  {'M [Msun]':>10}  {'t_MS [Gyr]':>13}  {'t_end [Gyr]':>12}")
     for m, tms, tot, reached, stop in zip(
             s["masses"], s["lifetimes_gyr"], s["totals_gyr"],
             s["reached_tams"], s["stop_gyr"]):
         label = f"{tms:13.4g}" if reached else f"{'> ' + format(stop, '.4g'):>13}"
-        print(f"  {m:10.3f}  {label}  {tot:12.4g}")
+        emit(f"  {m:10.3f}  {label}  {tot:12.4g}")
     if not all(s["reached_tams"]):
-        print(f"  '>' marks a track still on the main sequence at t_max = "
-              f"{s['t_max_gyr']:g} Gyr:")
-        print("  its main-sequence lifetime is longer than the value shown.")
+        emit(f"  '>' marks a track still on the main sequence at t_max = "
+             f"{s['t_max_gyr']:g} Gyr:")
+        emit("  its main-sequence lifetime is longer than the value shown.")
     if s["n_isochrones"]:
-        print(SEP)
-        print(f"  {'age [Gyr]':>10}  {'turn-off mass [Msun]':>22}")
+        emit(SEP)
+        emit(f"  {'age [Gyr]':>10}  {'turn-off mass [Msun]':>22}")
         for age, mto in zip(s["isochrone_ages"], s["isochrone_turnoffs"]):
             text = (f"{mto:22.3f}" if mto is not None
                     else f"{'age outside t_MS(M) range':>22}")
-            print(f"  {age:10.4g}  {text}")
-        print("  Turn-off masses come from t_MS(M) over the tracks that")
-        print("  reached the TAMS.  A blank turn-off means this age falls")
-        print("  outside the span of main-sequence lifetimes those tracks")
-        print("  actually reached -- not necessarily outside the mass grid")
-        print("  itself: widen --masses, or raise --t_max so more of the")
-        print("  requested masses reach the TAMS, to cover an age.")
-    print(SEP)
-    _print_warnings(s)
+            emit(f"  {age:10.4g}  {text}")
+        emit("  Turn-off masses come from t_MS(M) over the tracks that")
+        emit("  reached the TAMS.  A blank turn-off means this age falls")
+        emit("  outside the span of main-sequence lifetimes those tracks")
+        emit("  actually reached -- not necessarily outside the mass grid")
+        emit("  itself: widen --masses, or raise --t_max so more of the")
+        emit("  requested masses reach the TAMS, to cover an age.")
+    emit(SEP)
+    _print_warnings(s, emit)
 
 
-def _print_wd_summary(s):
-    _head("white-dwarf structure and cooling")
-    print(f"  Mass                : {s['m_msun']:.4f}  Msun"
-          f"   (requested {s['m_requested']:.4f})")
-    print(f"  mu_e (core)         : {s['mu_e']:.3f}"
-          f"   -> Chandrasekhar limit {s['M_ch']:.4f} Msun")
-    print(f"  Central density     : {s['rho_c']:.4e}  kg/m^3")
-    print(f"  Radius              : {s['R_km']:.1f} km"
-          f"  = {s['R_rearth']:.3f} Earth radii = {s['R_rsun']:.5f} Rsun")
-    print(f"  Mean density        : {s['mean_density']:.4e}  kg/m^3")
-    print(f"  Surface gravity     : {s['surface_gravity']:.4e}  m/s^2")
-    print(SEP)
-    print(f"  Envelope            : X = {s['X_env']:.3f}, Z = {s['Z_env']:g},"
-          f"  mu = {s['mu_env']:.4f},  mu_e = {s['mu_e_env']:.4f}")
-    print(f"  Kramers kappa_0     : {s['kappa0']:.4e}  SI")
-    print(f"  Ion mass number A   : {s['A_ion']:.1f}")
-    print(f"  Mestel coefficient  : {s['mestel_C']:.4e}  (L = C M T_c^7/2, SI)")
-    print(SEP)
-    print(f"  Core temperature    : {s['Tc0']:.3e} K  ->  {s['Tc_end']:.3e} K")
-    print(f"  Luminosity          : {s['L_start']:.4e}  ->  {s['L_end']:.4e}  Lsun")
-    print(f"  Effective temp.     : {s['Teff_start']:.0f} K  ->  {s['Teff_end']:.0f} K")
-    print(f"  Cooling age (RK4)   : {s['t_end_gyr']:.5g}  Gyr")
-    print(f"  Cooling age (exact) : {s['t_end_analytic_gyr']:.5g}  Gyr")
+def _print_wd_summary(s, emit):
+    _head("white-dwarf structure and cooling", emit)
+    emit(f"  Mass                : {s['m_msun']:.4f}  Msun"
+         f"   (requested {s['m_requested']:.4f})")
+    emit(f"  mu_e (core)         : {s['mu_e']:.3f}"
+         f"   -> Chandrasekhar limit {s['M_ch']:.4f} Msun")
+    emit(f"  Central density     : {s['rho_c']:.4e}  kg/m^3")
+    emit(f"  Radius              : {s['R_km']:.1f} km"
+         f"  = {s['R_rearth']:.3f} Earth radii = {s['R_rsun']:.5f} Rsun")
+    emit(f"  Mean density        : {s['mean_density']:.4e}  kg/m^3")
+    emit(f"  Surface gravity     : {s['surface_gravity']:.4e}  m/s^2")
+    emit(SEP)
+    emit(f"  Envelope            : X = {s['X_env']:.3f}, Z = {s['Z_env']:g},"
+         f"  mu = {s['mu_env']:.4f},  mu_e = {s['mu_e_env']:.4f}")
+    emit(f"  Kramers kappa_0     : {s['kappa0']:.4e}  SI")
+    emit(f"  Ion mass number A   : {s['A_ion']:.1f}")
+    emit(f"  Mestel coefficient  : {s['mestel_C']:.4e}  (L = C M T_c^7/2, SI)")
+    emit(SEP)
+    emit(f"  Core temperature    : {s['Tc0']:.3e} K  ->  {s['Tc_end']:.3e} K")
+    emit(f"  Luminosity          : {s['L_start']:.4e}  ->  {s['L_end']:.4e}  Lsun")
+    emit(f"  Effective temp.     : {s['Teff_start']:.0f} K  ->  {s['Teff_end']:.0f} K")
+    emit(f"  Cooling age (RK4)   : {s['t_end_gyr']:.5g}  Gyr")
+    emit(f"  Cooling age (exact) : {s['t_end_analytic_gyr']:.5g}  Gyr")
     rel = abs(s["t_end_gyr"] - s["t_end_analytic_gyr"]) / s["t_end_analytic_gyr"]
-    print(f"  Relative difference : {rel:.3e}")
-    print(f"  Cooling points      : {s['n_points']:,}")
-    print(SEP)
-    print("  Model: zero-temperature Chandrasekhar electron structure with")
-    print("  classical Mestel cooling.  The core mu_e sets the structure and")
-    print("  does not enter the cooling law.  The ENVELOPE X and Z set the")
-    print("  Mestel coefficient through the opacity and through the")
-    print("  envelope's own mu and mu_e, which describe the gas at the")
-    print("  degeneracy boundary at the base of the envelope.  A_ion sets")
-    print("  the ionic heat capacity, and the coefficient and the heat")
-    print("  capacity together set the cooling clock.")
-    print(SEP)
-    _print_warnings(s)
+    emit(f"  Relative difference : {rel:.3e}")
+    emit(f"  Cooling points      : {s['n_points']:,}")
+    emit(SEP)
+    emit("  Model: zero-temperature Chandrasekhar electron structure with")
+    emit("  classical Mestel cooling.  The core mu_e sets the structure and")
+    emit("  does not enter the cooling law.  The ENVELOPE X and Z set the")
+    emit("  Mestel coefficient through the opacity and through the")
+    emit("  envelope's own mu and mu_e, which describe the gas at the")
+    emit("  degeneracy boundary at the base of the envelope.  A_ion sets")
+    emit("  the ionic heat capacity, and the coefficient and the heat")
+    emit("  capacity together set the cooling clock.")
+    emit(SEP)
+    _print_warnings(s, emit)
 
 
-def _print_ns_summary(s):
-    _head("neutron-star mass-radius relation")
-    print(f"  Equation of state   : {s['eos']}")
+def _print_ns_summary(s, emit):
+    _head("neutron-star mass-radius relation", emit)
+    emit(f"  Equation of state   : {s['eos']}")
     if s["eos"] == "polytrope":
-        print(f"  Polytropic index    : Gamma = {s['gamma']:.3f}")
-        print(f"  Stiffness           : p_nuc = {s['p_nuc']:.5g}"
-              f"   (K = {s['K']:.4e} SI)")
-    print(f"  Gravity             : "
-          + ("Tolman-Oppenheimer-Volkoff (general relativistic)"
-             if s["relativistic"] else "Newtonian"))
-    print(f"  Central densities   : {s['rho_lo']:.3e} .. {s['rho_hi']:.3e} kg/m^3"
-          f"   ({s['n_models']} models)")
-    print(SEP)
+        emit(f"  Polytropic index    : Gamma = {s['gamma']:.3f}")
+        emit(f"  Stiffness           : p_nuc = {s['p_nuc']:.5g}"
+             f"   (K = {s['K']:.4e} SI)")
+    emit(f"  Gravity             : "
+         + ("Tolman-Oppenheimer-Volkoff (general relativistic)"
+            if s["relativistic"] else "Newtonian"))
+    emit(f"  Central densities   : {s['rho_lo']:.3e} .. {s['rho_hi']:.3e} kg/m^3"
+         f"   ({s['n_models']} models)")
+    emit(SEP)
     if s["turning_point"]:
-        print(f"  Maximum mass        : {s['M_max']:.4f}  Msun")
+        emit(f"  Maximum mass        : {s['M_max']:.4f}  Msun")
     else:
-        print(f"  Largest sampled mass: {s['M_max']:.4f}  Msun"
-              "   (NOT a maximum: see below)")
-    print(f"  Radius there        : {s['R_at_Mmax']:.3f}  km")
-    print(f"  Central density     : {s['rho_at_Mmax']:.4e}  kg/m^3")
+        emit(f"  Largest sampled mass: {s['M_max']:.4f}  Msun"
+             "   (NOT a maximum: see below)")
+    emit(f"  Radius there        : {s['R_at_Mmax']:.3f}  km")
+    emit(f"  Central density     : {s['rho_at_Mmax']:.4e}  kg/m^3")
     if s["relativistic"]:
-        print(f"  Compactness GM/Rc^2 : {s['compact_at_Mmax']:.4f}"
-              f"   (Buchdahl bound 0.4444)")
-        print(f"  Surface redshift z  : {s['z_at_Mmax']:.4f}")
+        emit(f"  Compactness GM/Rc^2 : {s['compact_at_Mmax']:.4f}"
+             f"   (Buchdahl bound 0.4444)")
+        emit(f"  Surface redshift z  : {s['z_at_Mmax']:.4f}")
     else:
-        print(f"  GM/Rc^2 there       : {s['compact_at_Mmax']:.4f}"
-              "   (diagnostic only)")
-        print("                        A Newtonian star with GM/Rc^2 near or")
-        print("                        above 0.1 is not self-consistent; the")
-        print("                        redshift and the Buchdahl bound are")
-        print("                        results of general relativity and are")
-        print("                        therefore not reported here.")
-    print(f"  Sound speed c_s/c   : {s['cs_over_c_at_Mmax']:.4f} there,"
-          f"  {s['cs_over_c_max_branch']:.4f} peak on the {s['causality_scope']}"
-          + ("" if s["causal"] else "   *** ACAUSAL ***"))
+        emit(f"  GM/Rc^2 there       : {s['compact_at_Mmax']:.4f}"
+             "   (diagnostic only)")
+        emit("                        A Newtonian star with GM/Rc^2 near or")
+        emit("                        above 0.1 is not self-consistent; the")
+        emit("                        redshift and the Buchdahl bound are")
+        emit("                        results of general relativity and are")
+        emit("                        therefore not reported here.")
+    emit(f"  Sound speed c_s/c   : {s['cs_over_c_at_Mmax']:.4f} there,"
+         f"  {s['cs_over_c_max_branch']:.4f} peak on the {s['causality_scope']}"
+         + ("" if s["causal"] else "   *** ACAUSAL ***"))
     if s["eos"] == "polytrope":
-        print(f"  Surface cutoff     : {s['surface_floor']:.0e} of central density"
-              f"; radius drift at M_peak = {s['surface_radius_drift_pct']:.3f}%"
-              " on two-decade tightening")
-    print(f"  Radius range        : {s['R_min']:.2f} .. {s['R_max']:.2f}  km")
+        emit(f"  Surface cutoff     : {s['surface_floor']:.0e} of central density"
+             f"; radius drift at M_peak = {s['surface_radius_drift_pct']:.3f}%"
+             " on two-decade tightening")
+    emit(f"  Radius range        : {s['R_min']:.2f} .. {s['R_max']:.2f}  km")
     if s["turning_point"] and s["relativistic"]:
-        print("  The turning point of M(rho_c) marks the onset of radial")
-        print("  instability for cold, non-rotating sequences of this kind.")
-    print(SEP)
-    _print_warnings(s)
+        emit("  The turning point of M(rho_c) marks the onset of radial")
+        emit("  instability for cold, non-rotating sequences of this kind.")
+    emit(SEP)
+    _print_warnings(s, emit)
+
+
+
+def _show_summary(printer, summary, csvdir):
+    """Print the run summary and retain the same lines when writing CSV."""
+    if csvdir is None:
+        printer(summary, print)
+        return ()
+
+    lines = []
+
+    def emit(line):
+        print(line)
+        lines.append(line)
+
+    printer(summary, emit)
+    return lines
 
 
 # ======================================================================
@@ -482,7 +503,8 @@ def _run_tracks(kw, outdir, csvdir, dpi, lw):
         t_max_gyr=kw["t_max"], x_end=kw["x_end"],
         include_postms=kw["postms"], homology_zams=kw["homology"],
     )
-    _print_track_summary(result["summary"])
+    summary_lines = _show_summary(_print_track_summary, result["summary"],
+                                  csvdir)
     if csvdir is not None:
         s = result["summary"]
         life = (f"t_MS = {s['t_ms_gyr']:.6g} Gyr" if s["reached_tams"]
@@ -501,7 +523,8 @@ def _run_tracks(kw, outdir, csvdir, dpi, lw):
                          == "this track's own post-main-sequence integration"
                          else "(mass-only classification, not an integrated "
                               "result)")]
-                   + [f"warning: {w}" for w in s["warnings"]])
+                   + [f"warning: {w}" for w in s["warnings"]],
+                   console_summary=summary_lines)
     if not kw["no_plot"]:
         viz.plot_track(result, outdir=outdir, dpi=dpi, lw=lw,
                        provenance=_provenance("tracks", kw))
@@ -541,7 +564,7 @@ def _run_hr(kw, outdir, csvdir, dpi, lw):
         t_max_gyr=kw["t_max"], x_end=kw["x_end"],
         include_postms=kw["postms"], homology_zams=kw["homology"],
     )
-    _print_hr_summary(result["summary"])
+    summary_lines = _show_summary(_print_hr_summary, result["summary"], csvdir)
     if csvdir is not None:
         rows = []
         for tr in result["tracks"]:
@@ -549,7 +572,8 @@ def _run_hr(kw, outdir, csvdir, dpi, lw):
         _write_csv(csvdir, "sev_hr_grid", TRACK_HEADER, rows,
                    comments=["HR-diagram track grid"]
                    + _provenance("hr", kw)
-                   + [f"warning: {w}" for w in result["summary"]["warnings"]])
+                   + [f"warning: {w}" for w in result["summary"]["warnings"]],
+                   console_summary=summary_lines)
         if result["isochrones"]:
             iso_rows = []
             names = {0: "MS", 1: "SGB", 2: "RGB"}
@@ -574,7 +598,8 @@ def _run_hr(kw, outdir, csvdir, dpi, lw):
                                  "lifetimes t_MS(M) actually reached by the "
                                  "tracks that reached the TAMS (not "
                                  "necessarily outside the mass grid itself)"]
-                       + _provenance("hr", kw))
+                       + _provenance("hr", kw),
+                       console_summary=summary_lines)
     if not kw["no_plot"]:
         viz.plot_hr_diagram(result, outdir=outdir, dpi=dpi, lw=lw,
                             provenance=_provenance("hr", kw))
@@ -588,7 +613,7 @@ def _run_wdcool(kw, outdir, csvdir, dpi, lw):
         Tc0=kw["Tc0"], Tc_end=kw["Tc_end"],
         n_steps=kw["n_cool"], step_frac=kw["step_frac"],
     )
-    _print_wd_summary(result["summary"])
+    summary_lines = _show_summary(_print_wd_summary, result["summary"], csvdir)
     if csvdir is not None:
         s = result["summary"]
         rows = []
@@ -609,7 +634,8 @@ def _run_wdcool(kw, outdir, csvdir, dpi, lw):
                    + [f"R = {s['R_km']:.2f} km, rho_c = {s['rho_c']:.4e} kg/m^3",
                       f"Kramers kappa_0 = {s['kappa0']:.6e} SI "
                       "(bound-free plus free-free)",
-                      f"Mestel coefficient C = {s['mestel_C']:.6e} SI"])
+                      f"Mestel coefficient C = {s['mestel_C']:.6e} SI"],
+                   console_summary=summary_lines)
         mr_rows = [[f"{r:.6e}", f"{m:.6f}",
                     f"{rr * phys.R_sun / 1e3:.4f}"]
                    for r, m, rr in zip(result["mr_rho"], result["mr_M"],
@@ -617,7 +643,8 @@ def _run_wdcool(kw, outdir, csvdir, dpi, lw):
         _write_csv(csvdir, "sev_wd_mass_radius",
                    ["rho_c_kg_m3", "M_Msun", "R_km"], mr_rows,
                    comments=["cold white-dwarf mass-radius relation"]
-                   + _provenance("wdcool", kw))
+                   + _provenance("wdcool", kw),
+                   console_summary=summary_lines)
     if not kw["no_plot"]:
         viz.plot_wd_cooling(result, outdir=outdir, dpi=dpi, lw=lw,
                            provenance=_provenance("wdcool", kw))
@@ -632,7 +659,7 @@ def _run_nsmr(kw, outdir, csvdir, dpi, lw):
         p_nuc=kw["p_nuc"], gamma=kw["gamma"],
         step_frac=kw["step_frac"],
     )
-    _print_ns_summary(result["summary"])
+    summary_lines = _show_summary(_print_ns_summary, result["summary"], csvdir)
     if csvdir is not None:
         s = result["summary"]
         classify = s["turning_point"] and s["relativistic"]
@@ -677,7 +704,8 @@ def _run_nsmr(kw, outdir, csvdir, dpi, lw):
                       f"peak c_s/c on the {s['causality_scope']} = "
                       f"{s['cs_over_c_max_branch']:.4f}"]
                    + [f"warning: {w}" for w in s["warnings"]]
-                   + [f"failure detail: {d}" for d in s["warnings_detail"]])
+                   + [f"failure detail: {d}" for d in s["warnings_detail"]],
+                   console_summary=summary_lines)
     if not kw["no_plot"]:
         viz.plot_ns_mass_radius(result, outdir=outdir, dpi=dpi, lw=lw,
                                 m_observed=kw["m_observed"],
