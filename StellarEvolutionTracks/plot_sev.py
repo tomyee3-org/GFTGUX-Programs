@@ -43,8 +43,10 @@ PHASE_NAME = {0: "main sequence",
 # ----------------------------------------------------------------------
 # Output helpers
 # ----------------------------------------------------------------------
-def _timestamp_name(prefix):
-    return f"{prefix}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.png"
+def _timestamp_name(prefix, run_at=None):
+    if run_at is None:
+        run_at = datetime.now()
+    return f"{prefix}_{run_at.strftime('%Y%m%d_%H%M%S')}.png"
 
 
 def _unique_stem(outdir, name):
@@ -76,10 +78,13 @@ def _unique_stem(outdir, name):
     return os.path.join(outdir, f"{stem}_{n}{ext}")
 
 
-def _finish(fig, outdir, prefix, dpi, lw=None, figsize=None, provenance=None):
+def _finish(fig, outdir, prefix, dpi, lw=None, figsize=None, provenance=None,
+            *, run_at=None):
     """
     Optionally save a timestamped PNG (with a provenance sidecar), then
-    display the figure.
+    display the figure. The driver passes its run start time so each
+    output uses the same timestamp. A standalone plot uses the current
+    time when saved.
 
     The on-figure footer answers "which code produced this?"; it does not
     and cannot answer "which run?", since it has no room for the dozen or
@@ -117,7 +122,7 @@ def _finish(fig, outdir, prefix, dpi, lw=None, figsize=None, provenance=None):
              ha="right", va="bottom", fontsize=6, color="0.55")
     if outdir is not None:
         os.makedirs(outdir, exist_ok=True)
-        path = _unique_stem(outdir, _timestamp_name(prefix))
+        path = _unique_stem(outdir, _timestamp_name(prefix, run_at))
         fig.savefig(path, dpi=dpi, bbox_inches="tight")
         print(f"[plot_sev] PNG saved -> {path}")
         stem, _ = os.path.splitext(path)
@@ -187,7 +192,7 @@ def _draw_sun(ax):
 # Mode: tracks
 # ----------------------------------------------------------------------
 def plot_track(result, outdir=None, dpi=150, lw=1.6, figsize=(12.5, 9.0),
-               provenance=None):
+               provenance=None, *, run_at=None):
     """Four-panel view of a single evolutionary track."""
     s = result["summary"]
     t_gyr = result["t"] / phys.GYR
@@ -303,14 +308,14 @@ def plot_track(result, outdir=None, dpi=150, lw=1.6, figsize=(12.5, 9.0),
                        ec="gray", alpha=0.9))
 
     _finish(fig, outdir, f"sev_track_{s['m_msun']:.2f}Msun", dpi, lw=lw,
-           figsize=figsize, provenance=provenance)
+           figsize=figsize, provenance=provenance, run_at=run_at)
 
 
 # ----------------------------------------------------------------------
 # Mode: hr
 # ----------------------------------------------------------------------
 def plot_hr_diagram(result, outdir=None, dpi=150, lw=1.5, figsize=(10.0, 8.5),
-                    provenance=None):
+                    provenance=None, *, run_at=None):
     """HR diagram with one track per mass and optional isochrones."""
     s = result["summary"]
     tracks = result["tracks"]
@@ -368,14 +373,14 @@ def plot_hr_diagram(result, outdir=None, dpi=150, lw=1.5, figsize=(10.0, 8.5),
     ax.legend(fontsize=8.5, loc="lower left", framealpha=0.85)
 
     _finish(fig, outdir, "sev_hr", dpi, lw=lw, figsize=figsize,
-           provenance=provenance)
+           provenance=provenance, run_at=run_at)
 
 
 # ----------------------------------------------------------------------
 # Mode: wdcool
 # ----------------------------------------------------------------------
 def plot_wd_cooling(result, outdir=None, dpi=150, lw=1.6, figsize=(12.5, 9.0),
-                    provenance=None):
+                    provenance=None, *, run_at=None):
     """White-dwarf mass-radius relation and Mestel cooling history."""
     s = result["summary"]
     t_gyr = result["t"] / phys.GYR
@@ -474,7 +479,7 @@ def plot_wd_cooling(result, outdir=None, dpi=150, lw=1.6, figsize=(12.5, 9.0),
                                    ec="gray", alpha=0.9))
 
     _finish(fig, outdir, f"sev_wdcool_{s['m_msun']:.2f}Msun", dpi, lw=lw,
-           figsize=figsize, provenance=provenance)
+           figsize=figsize, provenance=provenance, run_at=run_at)
 
 
 # ----------------------------------------------------------------------
@@ -482,7 +487,7 @@ def plot_wd_cooling(result, outdir=None, dpi=150, lw=1.6, figsize=(12.5, 9.0),
 # ----------------------------------------------------------------------
 def plot_ns_mass_radius(result, outdir=None, dpi=150, lw=1.7,
                         figsize=(13.0, 4.8), m_observed=2.01,
-                        provenance=None):
+                        provenance=None, *, run_at=None):
     """
     Neutron-star mass-radius relation.
 
@@ -620,4 +625,4 @@ def plot_ns_mass_radius(result, outdir=None, dpi=150, lw=1.7,
                        ec="gray", alpha=0.9))
 
     _finish(fig, outdir, f"sev_nsmr_{s['eos']}", dpi, lw=lw, figsize=figsize,
-           provenance=provenance)
+           provenance=provenance, run_at=run_at)

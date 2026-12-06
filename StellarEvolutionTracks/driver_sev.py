@@ -161,7 +161,7 @@ def _matplotlib_version():
         return "not installed"
 
 
-def _provenance(mode, kw):
+def _provenance(mode, kw, run_at=None):
     """
     Comment lines recording exactly how a data file was produced.
 
@@ -169,11 +169,13 @@ def _provenance(mode, kw):
     so a CSV file can never suggest that an irrelevant option had an
     effect on the numbers beside it.
     """
+    if run_at is None:
+        run_at = datetime.now()
     lines = [
         f"StellarEvolutionTracks version {phys.MODEL_VERSION} "
         f"(build {phys.BUILD_ID})",
         f"mode = {mode}",
-        f"run at {datetime.now().isoformat(timespec='seconds')}",
+        f"run at {run_at.isoformat(timespec='seconds')}",
         f"environment: Python {_python_version()}, NumPy {_module_version(np)}"
         f", Matplotlib {_matplotlib_version()}",
         "parameters actually used by this mode:",
@@ -191,9 +193,10 @@ def _provenance(mode, kw):
     return lines
 
 
-def _write_csv(csvdir, prefix, header, rows, comments=(), *, console_summary=()):
+def _write_csv(csvdir, prefix, header, rows, comments=(), *, run_at,
+               console_summary=()):
     os.makedirs(csvdir, exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    stamp = run_at.strftime("%Y%m%d_%H%M%S")
     path = os.path.join(csvdir, f"{prefix}_{stamp}.csv")
     if os.path.exists(path):
         # Two runs within the same second (a scripted batch, or two modes
@@ -493,7 +496,7 @@ def _show_summary(printer, summary, csvdir):
 # ======================================================================
 # Mode runners
 # ======================================================================
-def _run_tracks(kw, outdir, csvdir, dpi, lw):
+def _run_tracks(kw, outdir, csvdir, dpi, lw, run_at):
     result = phys.integrate_track(
         m_msun=kw["mass"], X=kw["X"], Z=kw["Z"], qc=kw["qc"],
         burning=kw["burning"], opacity=kw["opacity"],
@@ -512,7 +515,7 @@ def _run_tracks(kw, outdir, csvdir, dpi, lw):
         _write_csv(csvdir, f"sev_track_{s['m_msun']:.2f}Msun",
                    TRACK_HEADER, _track_rows(result),
                    comments=["single-star evolution track"]
-                   + _provenance("tracks", kw)
+                   + _provenance("tracks", kw, run_at)
                    + [f"resolved qc = {s['qc']:.4f}, burning = {s['burning']}",
                       life,
                       f"schematic remnant: {s['remnant_kind']}, "
@@ -524,10 +527,11 @@ def _run_tracks(kw, outdir, csvdir, dpi, lw):
                          else "(mass-only classification, not an integrated "
                               "result)")]
                    + [f"warning: {w}" for w in s["warnings"]],
-                   console_summary=summary_lines)
+                   run_at=run_at, console_summary=summary_lines)
     if not kw["no_plot"]:
         viz.plot_track(result, outdir=outdir, dpi=dpi, lw=lw,
-                       provenance=_provenance("tracks", kw))
+                       provenance=_provenance("tracks", kw, run_at),
+                       run_at=run_at)
     return result
 
 
@@ -540,7 +544,7 @@ def _run_tracks(kw, outdir, csvdir, dpi, lw):
 MAX_HR_WORKLOAD_STEPS = 20_000_000
 
 
-def _run_hr(kw, outdir, csvdir, dpi, lw):
+def _run_hr(kw, outdir, csvdir, dpi, lw, run_at):
     masses = _parse_float_list("masses", kw["masses"], lo=0.08, hi=120.0,
                                max_items=phys.MAX_MASSES)
     ages = _parse_float_list("isochrones", kw["isochrones"], lo=1e-6, hi=1e3,
@@ -571,9 +575,9 @@ def _run_hr(kw, outdir, csvdir, dpi, lw):
             rows.extend(_track_rows(tr))
         _write_csv(csvdir, "sev_hr_grid", TRACK_HEADER, rows,
                    comments=["HR-diagram track grid"]
-                   + _provenance("hr", kw)
+                   + _provenance("hr", kw, run_at)
                    + [f"warning: {w}" for w in result["summary"]["warnings"]],
-                   console_summary=summary_lines)
+                   run_at=run_at, console_summary=summary_lines)
         if result["isochrones"]:
             iso_rows = []
             names = {0: "MS", 1: "SGB", 2: "RGB"}
@@ -598,15 +602,16 @@ def _run_hr(kw, outdir, csvdir, dpi, lw):
                                  "lifetimes t_MS(M) actually reached by the "
                                  "tracks that reached the TAMS (not "
                                  "necessarily outside the mass grid itself)"]
-                       + _provenance("hr", kw),
-                       console_summary=summary_lines)
+                       + _provenance("hr", kw, run_at),
+                       run_at=run_at, console_summary=summary_lines)
     if not kw["no_plot"]:
         viz.plot_hr_diagram(result, outdir=outdir, dpi=dpi, lw=lw,
-                            provenance=_provenance("hr", kw))
+                            provenance=_provenance("hr", kw, run_at),
+                            run_at=run_at)
     return result
 
 
-def _run_wdcool(kw, outdir, csvdir, dpi, lw):
+def _run_wdcool(kw, outdir, csvdir, dpi, lw, run_at):
     result = phys.integrate_wd_cooling(
         m_msun=kw["wd_mass"], mu_e=kw["mu_e"], A_ion=kw["A_ion"],
         X_env=kw["X_env"], Z_env=kw["Z_env"],
@@ -630,12 +635,12 @@ def _run_wdcool(kw, outdir, csvdir, dpi, lw):
                    ["age_Gyr", "Tc_K", "L_Lsun", "Teff_K", "log10_Teff", "log10_L"],
                    rows,
                    comments=["white-dwarf structure and classical Mestel cooling"]
-                   + _provenance("wdcool", kw)
+                   + _provenance("wdcool", kw, run_at)
                    + [f"R = {s['R_km']:.2f} km, rho_c = {s['rho_c']:.4e} kg/m^3",
                       f"Kramers kappa_0 = {s['kappa0']:.6e} SI "
                       "(bound-free plus free-free)",
                       f"Mestel coefficient C = {s['mestel_C']:.6e} SI"],
-                   console_summary=summary_lines)
+                   run_at=run_at, console_summary=summary_lines)
         mr_rows = [[f"{r:.6e}", f"{m:.6f}",
                     f"{rr * phys.R_sun / 1e3:.4f}"]
                    for r, m, rr in zip(result["mr_rho"], result["mr_M"],
@@ -643,15 +648,16 @@ def _run_wdcool(kw, outdir, csvdir, dpi, lw):
         _write_csv(csvdir, "sev_wd_mass_radius",
                    ["rho_c_kg_m3", "M_Msun", "R_km"], mr_rows,
                    comments=["cold white-dwarf mass-radius relation"]
-                   + _provenance("wdcool", kw),
-                   console_summary=summary_lines)
+                   + _provenance("wdcool", kw, run_at),
+                   run_at=run_at, console_summary=summary_lines)
     if not kw["no_plot"]:
         viz.plot_wd_cooling(result, outdir=outdir, dpi=dpi, lw=lw,
-                           provenance=_provenance("wdcool", kw))
+                           provenance=_provenance("wdcool", kw, run_at),
+                           run_at=run_at)
     return result
 
 
-def _run_nsmr(kw, outdir, csvdir, dpi, lw):
+def _run_nsmr(kw, outdir, csvdir, dpi, lw, run_at):
     result = phys.ns_mass_radius_curve(
         eos_name=kw["eos"], n=kw["n_mr"],
         rho_lo=kw["rho_lo"], rho_hi=kw["rho_hi"],
@@ -699,17 +705,18 @@ def _run_nsmr(kw, outdir, csvdir, dpi, lw):
         _write_csv(csvdir, f"sev_nsmr_{s['eos']}",
                    ["rho_c_kg_m3", "M_Msun", "R_km", "compactness_GM_Rc2",
                     "surface_redshift_z", "branch"], rows,
-                   comments=notes + _provenance("nsmr", kw)
+                   comments=notes + _provenance("nsmr", kw, run_at)
                    + [headline,
                       f"peak c_s/c on the {s['causality_scope']} = "
                       f"{s['cs_over_c_max_branch']:.4f}"]
                    + [f"warning: {w}" for w in s["warnings"]]
                    + [f"failure detail: {d}" for d in s["warnings_detail"]],
-                   console_summary=summary_lines)
+                   run_at=run_at, console_summary=summary_lines)
     if not kw["no_plot"]:
         viz.plot_ns_mass_radius(result, outdir=outdir, dpi=dpi, lw=lw,
                                 m_observed=kw["m_observed"],
-                                provenance=_provenance("nsmr", kw))
+                                provenance=_provenance("nsmr", kw, run_at),
+                                run_at=run_at)
     return result
 
 
@@ -793,4 +800,7 @@ def run(mode="tracks",
     print(f"[driver_sev] mode = {mode}")
     runner = {"tracks": _run_tracks, "hr": _run_hr,
               "wdcool": _run_wdcool, "nsmr": _run_nsmr}[mode]
-    return runner(kw, outdir, csvdir, dpi, lw)
+    # Match the filenames and provenance even when integration or writing
+    # the first output takes long enough to cross a wall-clock second.
+    run_at = datetime.now()
+    return runner(kw, outdir, csvdir, dpi, lw, run_at)

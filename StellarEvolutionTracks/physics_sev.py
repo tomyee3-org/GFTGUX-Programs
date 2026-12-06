@@ -38,7 +38,7 @@ rather than a continuous integration.
 import math
 import numpy as np
 
-MODEL_VERSION = "1.9.0"
+MODEL_VERSION = "1.9.1"
 
 
 #: The exact source files this build identifier covers: a documentation-only
