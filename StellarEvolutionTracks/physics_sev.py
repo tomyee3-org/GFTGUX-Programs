@@ -26,8 +26,7 @@ SI units are used internally.  User-facing quantities are in solar masses,
 solar radii, solar luminosities, kelvin, kilometres and years.
 
 Every model in this module is a deliberately simple teaching model.  The
-paired tutorial Help files (StellarEvolutionTracks-claude.html and
-StellarEvolutionTracks-grok.html) state explicitly which results are
+tutorial Help (StellarEvolutionTracks.html) states which results are
 integrated from stated differential equations and which are prescriptions
 or empirical fits.  Nothing here is a substitute for a stellar-evolution
 code: the tracks stop at helium ignition, and the compact-object modes are
@@ -38,7 +37,7 @@ rather than a continuous integration.
 import math
 import numpy as np
 
-MODEL_VERSION = "1.9.1"
+MODEL_VERSION = "1.9.2"
 
 
 #: The exact source files this build identifier covers: a documentation-only
@@ -471,9 +470,13 @@ def kelvin_helmholtz_time(m_msun, r_rsun, l_lsun):
             / (r_rsun * R_sun * l_lsun * L_sun))
 
 
+_LOW_MASS_CORE_CAP_FRACTION = 0.70
+
+
 def predicted_remnant(m_msun):
     """
     Schematic end state.  Returns (kind, mass_msun, note).
+    When the fit is inconsistent with the model, kind and mass are None.
 
     This is a classification, not a result of the integration: the track
     stops at helium ignition and everything after it -- core helium
@@ -487,13 +490,19 @@ def predicted_remnant(m_msun):
     al. 2018) shows that the real relation is not globally linear.
     """
     m_msun = _require_positive("mass", m_msun)
-    if m_msun < 0.5:
-        return ("helium white dwarf",
-                0.109 * m_msun + 0.394,
-                "schematic; main-sequence lifetime exceeds the age of the "
-                "Universe, so no such star has yet formed")
     if m_msun < 8.0:
         mf = 0.109 * m_msun + 0.394
+        if mf >= m_msun:
+            return (None, None, "The white-dwarf fit extrapolates to a "
+                    "mass at least as large as the initial stellar mass.")
+        flash_mass = helium_flash_core_mass()
+        if _LOW_MASS_CORE_CAP_FRACTION * m_msun < flash_mass:
+            return (None, None, "The model's core-mass cap is below its "
+                    "helium-flash mass, so a carbon-oxygen white dwarf "
+                    "estimate would be inconsistent.")
+        if mf < flash_mass:
+            return (None, None, "The white-dwarf fit extrapolates to a "
+                    "mass below this model's helium-flash core mass.")
         kind = "carbon-oxygen white dwarf" if m_msun < 6.5 else "oxygen-neon white dwarf"
         if m_msun < 1.16:
             note = ("schematic; Kalirai et al. (2008) linear initial-final "
@@ -837,9 +846,9 @@ def integrate_track(m_msun=1.0, X=0.70, Z=0.02,
     if post_ok and m_msun <= M_DEGENERATE_CORE:
         regime = "degenerate red-giant branch"
         # The helium core cannot swallow the whole star: at most about 70
-        # per cent of the mass can end up in the core before the hydrogen
-        # envelope is gone.
-        mc_cap = 0.70 * m_msun
+        # per cent of the initial mass is allowed to join the core.
+        # This cap does not remove the remaining envelope.
+        mc_cap = _LOW_MASS_CORE_CAP_FRACTION * m_msun
         mc_ign = helium_flash_core_mass()
         flashes = mc_ign <= mc_cap
         if not flashes:
@@ -915,9 +924,7 @@ def integrate_track(m_msun=1.0, X=0.70, Z=0.02,
             L_tip = L_list[-1]
             phase_end = ("helium flash at the tip of the red-giant branch"
                          if flashes else
-                         "core-mass cap of this schematic model reached "
-                         "before the helium core reached the flash mass "
-                         "(helium white dwarf)")
+                         "imposed core-mass cap reached before helium ignition")
             helium_ignition = bool(flashes)
 
     elif post_ok:
@@ -970,42 +977,16 @@ def integrate_track(m_msun=1.0, X=0.70, Z=0.02,
 
     kind, mrem, note = predicted_remnant(m_msun)
 
-    # predicted_remnant() is a standalone, mass-only a-priori classifier
-    # (its own switch to "carbon-oxygen white dwarf" happens at 0.5 Msun),
-    # independent of what THIS track's own post-main-sequence integration
-    # actually found.  For initial masses roughly 0.5-0.67 Msun those two
-    # disagree: the degenerate-RGB branch above finds the envelope
-    # exhausted before the core reaches the helium-flash mass (a helium
-    # white dwarf) at the same time predicted_remnant() reports a
-    # carbon-oxygen white dwarf -- a genuine, simultaneous contradiction in
-    # one summary, not merely a labelling gap.  When a full track was
-    # actually integrated far enough to settle the question, that computed
-    # outcome must take precedence over the generic a-priori classification
-    # for this run's own remnant fields.
-    # remnant_basis tells every consumer (driver, plot, CSV) which of the
-    # two possible origins this run's remnant fields actually came from,
-    # so none of them has to repeat (or contradict) the other's wording:
-    # a fixed, always-true sentence describing predicted_remnant() cannot
-    # be correct for both origins, because only one of them is "a
-    # classification from the initial mass, not an integrated result".
-    remnant_basis = "mass-only schematic classification"
+    # The cap gives a core mass only if this run actually reaches it.
+    remnant_basis = ("mass-only schematic classification" if mrem is not None
+                     else "no consistent mass-only estimate")
     if post_ok and regime == "degenerate red-giant branch" and not flashes:
         kind = "helium white dwarf"
         mrem = mc_ign
         remnant_basis = "this track's own post-main-sequence integration"
-        # The 0.70*m_msun cap is bookkeeping in this schematic model's
-        # core-mass variable, not an integrated envelope-ejection
-        # calculation -- no envelope-mass-loss physics is modeled here,
-        # so the wording below deliberately says "reached the cap built
-        # into this model" rather than "found the envelope exhausted",
-        # to avoid overstating what was actually computed.
-        note = ("this track's own post-main-sequence integration reached "
-                "the hydrogen-envelope core-mass cap built into this "
-                "schematic model (at most 0.70 of the initial mass can "
-                "join the core) before the core reached the helium-flash "
-                "mass; this supersedes the generic mass-only "
-                "classification for this run, but is itself a bookkeeping "
-                "endpoint, not an integrated envelope-ejection result")
+        note = ("If the remaining envelope were removed, the helium core "
+                "would be the remnant. The run stops at the imposed "
+                "core-mass cap; it does not model envelope ejection.")
 
     summary = dict(
         m_msun=m_msun, X=X, Y=Y, Z=Z, qc=qc, expansion=expansion,
@@ -1186,7 +1167,9 @@ def build_hr_grid(masses, isochrone_gyr=None, **track_kwargs):
 
     for tr in tracks:
         for w in tr["summary"]["warnings"]:
-            grid_warnings.append(f"M = {tr['summary']['m_msun']:g} Msun: {w}")
+            mass_label = f"M = {tr['summary']['m_msun']:g} Msun"
+            grid_warnings.append(w if w.startswith(f"{mass_label} ") else
+                                 f"{mass_label}: {w}")
 
     summary = dict(
         n_tracks=len(tracks),
@@ -1692,8 +1675,7 @@ def integrate_structure(eos, y_c, relativistic=False,
             metric = 1.0 - 2.0 * G * m_ / (r_ * c**2)
             if metric <= 0.0:
                 raise RuntimeError(
-                    "The TOV integration reached a horizon (1 - 2Gm/rc^2 <= 0); "
-                    "the central density is too high for this equation of state."
+                    "a TOV integration state gave 1 - 2Gm/rc^2 <= 0"
                 )
             dP = -(G * (rho_g + P / c**2) * (m_ + 4.0 * np.pi * r_**3 * P / c**2)
                    / (r_**2 * metric))
@@ -1734,13 +1716,14 @@ def integrate_structure(eos, y_c, relativistic=False,
             # A failed Runge-Kutta stage is a numerical or equation-of-state
             # failure, not a stellar surface.  Reporting it as a surface
             # would return a plausible-looking but incomplete star.  This
-            # also catches the horizon RuntimeError that derivs() itself
-            # raises for the TOV metric, so that failure gets the same
+            # also catches the invalid TOV metric state from derivs(),
+            # so that failure gets the same
             # actionable message as every other stage failure instead of
             # propagating with a different, inconsistent one.
             raise RuntimeError(
                 "The structure integration failed at r = "
-                f"{r:.4g} m (central EOS variable {y_c:.6g}): {exc}.  "
+                f"{r:.4g} m (central EOS variable {y_c:.6g}): "
+                f"{str(exc).rstrip('.')}.  "
                 "Reduce --step_frac, or move the central density into a "
                 "range this equation of state can represent."
             ) from exc
@@ -2258,11 +2241,8 @@ def ns_mass_radius_curve(eos_name="neutron", n=40,
 
     M = np.full(n, np.nan)
     R = np.full(n, np.nan)
-    # Recording WHY each dropped model failed (rather than only that it
-    # failed) lets the summary warning describe the actual failure mix
-    # instead of assuming a horizon encounter, and keeps an unexpected
-    # programming defect from being silently indistinguishable from an
-    # ordinary non-convergence.
+    # Keep the numerical reason for each dropped model so the reported
+    # sequence makes clear which density samples did not yield a result.
     fail_reasons = {}
     for i, rc in enumerate(rho):
         y_c = eos.x_from_density(rc)
@@ -2277,14 +2257,14 @@ def ns_mass_radius_curve(eos_name="neutron", n=40,
         M[i] = m_kg / M_sun
         R[i] = r_m / 1.0e3            # km
 
-    # A model is only accepted if it is a star.  A very stiff equation of
-    # state at extreme central density can drive the integrator into a
-    # degenerate state that formally returns, and reporting that as a
-    # zero-radius neutron star would be worse than dropping it.
+    # Reject non-finite and implausibly small numerical results. A stiff
+    # EOS can make an integration return an incomplete model.
     good = (np.isfinite(M) & np.isfinite(R)
             & (M > 1.0e-4) & (R > 1.0e-2))
     for i in np.where(~good)[0]:
-        fail_reasons.setdefault(int(i), "model rejected: mass or radius too small to be a star")
+        fail_reasons.setdefault(
+            int(i), "returned mass or radius did not pass the numerical "
+                    "sanity check")
     M = np.where(good, M, np.nan)
     R = np.where(good, R, np.nan)
     if good.sum() < 3:
@@ -2295,23 +2275,12 @@ def ns_mass_radius_curve(eos_name="neutron", n=40,
 
     warnings = []
     if int(good.sum()) < n:
-        n_horizon = sum(1 for msg in fail_reasons.values() if "horizon" in msg)
         n_dropped = n - int(good.sum())
-        if n_horizon == n_dropped:
-            cause = "the integration reached a horizon in every dropped case"
-        elif n_horizon == 0:
-            cause = "none of the dropped cases reached a horizon (see warnings_detail)"
-        else:
-            cause = (f"{n_horizon} of {n_dropped} dropped cases reached a "
-                     "horizon; the rest failed for other reasons "
-                     "(see warnings_detail)")
         warnings.append(
-            f"{n_dropped} of the {n} requested central densities did not "
-            f"yield a valid stellar model and were dropped ({cause}).  "
-            "With a very stiff equation of state near the horizon this "
-            "usually means lowering --rho_hi will help; a failure that is "
-            "NOT a horizon encounter may instead indicate a numerical or "
-            "programming problem worth investigating directly."
+            f"The integration did not produce usable results at {n_dropped} "
+            f"of the {n} requested central densities. See PER-MODEL FAILURE "
+            "DETAIL. First try a smaller --step_frac on the same density "
+            "grid. If failures persist, try a narrower central-density range."
         )
 
     # GM/Rc^2 is always computable.  For a TOV sequence it is the physical
@@ -2357,19 +2326,19 @@ def ns_mass_radius_curve(eos_name="neutron", n=40,
 
     if not turning_point and not relativistic:
         if i_max >= gi[-1]:
-            where = ("the mass is still rising at the highest central "
+            where = ("The mass is still rising at the highest central "
                      "density sampled")
             advice = ("Raising --rho_hi will not find a turning point; it "
                       "will only add more massive models at ever larger "
                       "GM/Rc^2, where Newtonian gravity applies even less "
                       "well.")
         elif i_max <= gi[0]:
-            where = ("the largest sampled mass is the one at the lowest "
+            where = ("The largest sampled mass is the one at the lowest "
                      "central density sampled")
             advice = ("Lowering --rho_lo will not find a turning point, "
                       "and this is not a maximum mass.")
         else:
-            where = ("the largest sampled mass lies inside the sampled "
+            where = ("The largest sampled mass lies inside the sampled "
                      "range of central densities")
             advice = ("This is not a maximum mass.  At densities where "
                       "Newtonian gravity has failed, the position and "
@@ -2455,7 +2424,7 @@ def ns_mass_radius_curve(eos_name="neutron", n=40,
 
     if not relativistic:
         warnings.append(
-            "this is a Newtonian sequence.  GM/Rc^2 is reported only as a "
+            "This is a Newtonian sequence.  GM/Rc^2 is reported only as a "
             "self-consistency diagnostic -- it shows where Newtonian "
             "gravity ceases to be an acceptable approximation -- the "
             "gravitational redshift and the Buchdahl bound, which are "

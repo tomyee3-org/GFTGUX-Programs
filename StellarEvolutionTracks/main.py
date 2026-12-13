@@ -12,14 +12,11 @@ Four calculations share one program, chosen with --mode:
 
 The four calculations are linked models of successive stages, not one
 continuous integration: a track normally stops at helium ignition, and
-most of the time the remnant it reports is a schematic classification
-from the initial mass alone, which you can then hand to wdcool or nsmr
-yourself. The one exception is a low-mass track (below about 0.67 solar
-masses) whose post-main-sequence integration itself reaches this
-schematic model's core-mass cap before helium ignition: for that case the
-track's own computed endpoint, not the generic mass-only classification,
-determines the reported remnant (see remnant_basis in the track summary,
-and the model-handoff discussion in both tutorial Help files).
+a remnant mass is usually a schematic estimate from the initial stellar
+mass. A track that reaches the low-mass core cap gives the integrated
+core mass, which would be the remnant if the envelope were removed.
+When the mass-only fit is inconsistent, no mass is reported. See the
+model-handoff discussion in the StellarEvolutionTracks Help.
 
 Examples
 --------

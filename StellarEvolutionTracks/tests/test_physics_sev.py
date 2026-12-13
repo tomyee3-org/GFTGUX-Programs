@@ -1288,10 +1288,17 @@ class TestPostMainSequencePrescriptions(unittest.TestCase):
 
 
 class TestRemnantClassification(unittest.TestCase):
-    def test_low_mass_helium_white_dwarf(self):
-        kind, mass, note = phys.predicted_remnant(0.3)
-        self.assertEqual(kind, "helium white dwarf")
-        self.assertAlmostEqual(mass, 0.109 * 0.3 + 0.394, places=10)
+    def test_inconsistent_low_mass_fit_returns_no_estimate(self):
+        for initial_mass, reason in ((0.4, "initial stellar mass"),
+                                     (0.6, "core-mass cap"),
+                                     (0.68, "helium-flash core mass")):
+            with self.subTest(initial_mass=initial_mass):
+                kind, mass, note = phys.predicted_remnant(initial_mass)
+                self.assertIsNone(kind)
+                self.assertIsNone(mass)
+                self.assertIn(reason, note)
+        self.assertEqual(phys.predicted_remnant(0.7)[:2],
+                         ("carbon-oxygen white dwarf", 0.109 * 0.7 + 0.394))
 
     def test_kalirai_extrapolation_notes_bracket_the_calibrated_range(self):
         # Below 1.16 Msun: extrapolated below the calibrated range.
@@ -1398,24 +1405,15 @@ class TestTrackIntegration(unittest.TestCase):
         white_dwarf_end = phys.integrate_track(m_msun=0.65, t_max_gyr=200.0)["summary"]
         self.assertTrue(white_dwarf_end["post_ms"])
         self.assertFalse(white_dwarf_end["helium_ignition"])
-        self.assertIn("helium white dwarf", white_dwarf_end["phase_end"])
+        self.assertIn("imposed core-mass cap", white_dwarf_end["phase_end"])
 
     def test_remnant_kind_agrees_with_the_tracks_own_computed_endpoint(self):
-        # Regression test for Audit1 P1-2's second contradiction (Codex's
-        # 0.49/0.50/0.60/0.67/0.68 probe): predicted_remnant() is a
-        # standalone, mass-only classifier that switches to "carbon-oxygen
-        # white dwarf" at 0.5 Msun, independent of what a specific track's
-        # own post-main-sequence integration found.  For roughly
-        # 0.5-0.67 Msun the degenerate-RGB branch finds the envelope
-        # exhausted before the flash (a helium white dwarf) while
-        # predicted_remnant() simultaneously reported carbon-oxygen --
-        # both displayed as fact in the same summary.  The track's own
-        # computed outcome must now take precedence for its own remnant
-        # fields.
+        # Reaching the cap gives a core mass even where a mass-only fit
+        # would not give a consistent remnant estimate.
         for m in (0.49, 0.50, 0.60, 0.67):
             with self.subTest(m=m):
                 s = phys.integrate_track(m_msun=m, t_max_gyr=1000.0)["summary"]
-                self.assertIn("helium white dwarf", s["phase_end"])
+                self.assertIn("imposed core-mass cap", s["phase_end"])
                 self.assertEqual(s["remnant_kind"], "helium white dwarf")
                 self.assertFalse(s["helium_ignition"])
                 self.assertAlmostEqual(s["remnant_msun"], s["mc_ign"], delta=1e-9)
@@ -1427,14 +1425,17 @@ class TestTrackIntegration(unittest.TestCase):
                 # simply false for this case.
                 self.assertEqual(s["remnant_basis"],
                                  "this track's own post-main-sequence integration")
-        # Just above the 0.47/0.70 boundary (~0.6714 Msun) the star DOES
-        # flash, and the ordinary mass-based classification is restored.
-        s_flash = phys.integrate_track(m_msun=0.68, t_max_gyr=1000.0)["summary"]
-        self.assertIn("helium flash", s_flash["phase_end"])
-        self.assertEqual(s_flash["remnant_kind"], "carbon-oxygen white dwarf")
-        self.assertTrue(s_flash["helium_ignition"])
-        self.assertEqual(s_flash["remnant_basis"],
-                         "mass-only schematic classification")
+        # Above the 0.47/0.70 boundary the track ignites helium. At
+        # 0.68 Msun the extrapolated final mass is still below the flash
+        # core mass; at 0.70 Msun the fit clears both checks.
+        for initial_mass, kind in ((0.68, None),
+                                   (0.70, "carbon-oxygen white dwarf")):
+            with self.subTest(initial_mass=initial_mass):
+                s_flash = phys.integrate_track(
+                    m_msun=initial_mass, t_max_gyr=1000.0)["summary"]
+                self.assertIn("helium flash", s_flash["phase_end"])
+                self.assertEqual(s_flash["remnant_kind"], kind)
+                self.assertTrue(s_flash["helium_ignition"])
 
     def test_central_hydrogen_is_monotonically_non_increasing_on_ms(self):
         result = phys.integrate_track(m_msun=1.0, include_postms=False)
@@ -1588,7 +1589,7 @@ class TestTrackIntegration(unittest.TestCase):
         self.assertFalse(s["truncated"])
         self.assertTrue(s["post_ms"])
         self.assertFalse(s["helium_ignition"])
-        self.assertIn("helium white dwarf", s["phase_end"])
+        self.assertIn("imposed core-mass cap", s["phase_end"])
 
 
 # ======================================================================
@@ -2938,8 +2939,9 @@ class TestCsvOutput(unittest.TestCase):
         self.assertEqual(s["remnant_basis"],
                          "this track's own post-main-sequence integration")
         terminal = buf.getvalue()
-        self.assertIn("This remnant comes from the track's OWN "
+        self.assertIn("The core mass comes from the track's own "
                       "post-main-sequence", terminal)
+        self.assertIn("If the remaining envelope were removed", terminal)
         # The old blanket "classification from the initial mass, not an
         # integrated result" sentence must NOT appear for this run: it is
         # simply false here, and printing it alongside the corrected
@@ -2954,6 +2956,20 @@ class TestCsvOutput(unittest.TestCase):
         self.assertIn("this track's own post-main-sequence integration, "
                       "not a mass-only classification", joined)
         self.assertNotIn("(not an integrated result)", joined)
+
+    def test_unfinished_low_mass_track_has_no_remnant_mass_in_output(self):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            result = driver.run(mode="tracks", mass=0.6, no_plot=True,
+                                csvdir=self.tmp)
+        self.assertTrue(result["summary"]["truncated"])
+        self.assertIsNone(result["summary"]["remnant_msun"])
+        self.assertIn("no consistent estimate", buf.getvalue())
+        name, = (name for name in os.listdir(self.tmp)
+                 if name.startswith("sev_track_"))
+        comments, _ = self._read_csv(os.path.join(self.tmp, name))
+        self.assertIn("schematic remnant: no consistent estimate",
+                      "".join(comments))
 
     def test_two_runs_in_the_same_second_do_not_overwrite_each_other(self):
         # Regression test for Audit1 P2-5, strengthened for Audit2 P2-5:
@@ -3036,6 +3052,9 @@ class TestCsvOutput(unittest.TestCase):
         self.assertGreater(len(s["warnings_detail"]), 0)
         terminal = buf.getvalue()
         self.assertIn("PER-MODEL FAILURE DETAIL", terminal)
+        self.assertIn("First try a smaller --step_frac", " ".join(terminal.split()))
+        self.assertNotIn("reached a horizon", terminal)
+        self.assertNotIn("too small to be a star", terminal)
         for detail in s["warnings_detail"]:
             # Each recorded failure reason must actually reach the screen,
             # not just exist in the returned summary dict.
@@ -3267,7 +3286,8 @@ class TestPlotting(unittest.TestCase):
         import matplotlib.pyplot as plt
         calls = dict(
             tracks=dict(mode="tracks", mass=1.0, n_ms=50, n_post=50),
-            hr=dict(mode="hr", masses="1.0,2.0", n_ms=50, n_post=50),
+            hr=dict(mode="hr", masses="1.0,2.0", isochrones="1,5",
+                    n_ms=50, n_post=50),
             wdcool=dict(mode="wdcool", wd_mass=0.6, n_cool=50),
             nsmr=dict(mode="nsmr", eos="neutron", n_mr=8,
                       rho_lo=1.0e17, rho_hi=5.0e19),
@@ -3276,17 +3296,45 @@ class TestPlotting(unittest.TestCase):
         for mode, kwargs in calls.items():
             with self.subTest(mode=mode):
                 with tempfile.TemporaryDirectory() as tmp:
-                    with mock.patch.object(plt, "show"):
-                        driver.run(outdir=tmp, dpi=77, lw=2.25, **kwargs)
+                    # Simulate a second boundary after the driver obtains
+                    # the run time but before any file is written.
+                    start = datetime(2026, 12, 12, 12, 0, 59)
+                    later = datetime(2026, 12, 12, 12, 1, 0)
+                    csvdir = Path(tmp) / "csv"
+                    terminal = io.StringIO()
+                    with mock.patch.object(plt, "show"), \
+                            mock.patch.object(driver, "datetime") as clock, \
+                            mock.patch.object(plotting, "datetime") as plot_clock, \
+                            contextlib.redirect_stdout(terminal):
+                        clock.now.side_effect = [start] + [later] * 10
+                        plot_clock.now.return_value = later
+                        driver.run(outdir=tmp, csvdir=str(csvdir), dpi=77,
+                                   lw=2.25, **kwargs)
+                    stamp = start.strftime("%Y%m%d_%H%M%S")
+                    run_time = start.isoformat(timespec="seconds")
+                    summary = [line for line in terminal.getvalue().splitlines()
+                               if not line.startswith(("[driver_sev]", "[plot_sev]"))]
+                    self.assertTrue(summary)
+                    files = sorted(csvdir.glob("*.csv"))
+                    self.assertEqual(len(files), 2 if mode in ("hr", "wdcool") else 1)
+                    for path in files:
+                        self.assertTrue(path.stem.endswith(stamp), path.name)
+                        lines = path.read_text(encoding="utf-8").splitlines()
+                        self.assertIn(f"# run at {run_time}", lines)
+                        marker = lines.index("# Console output (run summary):")
+                        self.assertEqual(lines[marker + 1:marker + 1 + len(summary)],
+                                         ["# " + line for line in summary])
                     pngs = [f for f in os.listdir(tmp) if f.endswith(".png")]
                     sidecars = [f for f in os.listdir(tmp)
                                if f.endswith(".provenance.txt")]
                     self.assertEqual(len(pngs), 1)
+                    self.assertTrue(pngs[0].endswith(stamp + ".png"), pngs[0])
                     self.assertEqual(len(sidecars), 1)
                     self.assertEqual(os.path.splitext(pngs[0])[0],
                                      sidecars[0][:-len(".provenance.txt")])
                     with open(os.path.join(tmp, sidecars[0])) as f:
                         content = f.read()
+                    self.assertIn(f"run at {run_time}", content)
                     entries = _parse_sidecar(content)
                     # Exact set comparison catches both a missing key and
                     # an unexpected/irrelevant one, not just presence.
@@ -3317,7 +3365,7 @@ class TestPlotting(unittest.TestCase):
             plotting.plot_track(result)
             note_texts = [t.get_text() for t in plt.gcf().axes[0].texts]
         joined = "\n".join(note_texts)
-        self.assertIn("this track's own endpoint", joined)
+        self.assertIn("remnant if envelope removed", joined)
         self.assertNotIn("not integrated", joined)
 
     def test_png_provenance_sidecar_records_every_mode_parameter(self):
@@ -3498,36 +3546,39 @@ class TestHelpFile(unittest.TestCase):
         self.assertIn(f"Build {phys.BUILD_ID}", text)
 
     def test_help_documents_png_provenance_sidecar(self):
-        # Regression test for Audit3 Codex A3-P2-2/A3-P3-4: version 1.3.0
-        # added a same-stem .provenance.txt sidecar next to every saved
-        # PNG, but the Help never mentioned it at all -- no file-naming
-        # description, no statement that a second artifact is produced,
-        # and no guidance to keep the PNG and sidecar together.  This
-        # checks the three Help locations Codex named: the Plot Layer
-        # module card, the --outdir parameter row, and the PNG-file
-        # output-table row.
-        modules = normalized_text(nodes_by_id(self.root, "modules")[0])
-        self.assertIn("provenance", modules)
-        params = normalized_text(nodes_by_id(self.root, "parameters")[0])
-        self.assertIn("provenance", params)
+        # The unified Help has no separate module inventory. Check the
+        # actual places a student uses to find the optional output.
+        for section in ("setup", "parameters", "output"):
+            with self.subTest(section=section):
+                text = normalized_text(nodes_by_id(self.root, section)[0])
+                self.assertIn("--outdir", text)
+                self.assertIn("provenance", text)
         output = normalized_text(nodes_by_id(self.root, "output")[0])
-        self.assertIn("provenance", output)
-        self.assertIn(".provenance.txt", self.html)
+        self.assertIn("same-stem .provenance.txt", output)
+        self.assertIn("run-start timestamp", output)
+        self.assertIn("console run summary", output)
 
     def test_mu_e_defined_correctly_not_reversed(self):
-        params = normalized_text(nodes_by_id(self.root, "parameters")[0])
-        self.assertIn("Core nucleons per electron", params)
-        self.assertNotIn("Electrons per nucleon", self.html)
+        params = nodes_by_id(self.root, "parameters")[0]
+        row, = [r for r in descendants(params, lambda n: n.tag == "tr")
+                if any(normalized_text(c) == "--mu_e"
+                       for c in descendants(r, lambda n: has_class(n, "pname")))]
+        description = normalized_text(row).lower()
+        self.assertIn("mass per electron", description)
+        self.assertIn("nucleons per electron", description)
+        self.assertIn("reciprocal", description)
+        self.assertIn("about 0.5 for helium, carbon and oxygen", description)
 
     def test_neutron_star_not_described_as_pure_degeneracy_pressure(self):
         matter = self.layout_text("neutron_star_matter")
         self.assertIn("Oppenheimer–Volkoff", matter)
-        self.assertIn("nuclear repulsion, not degeneracy alone", matter)
+        self.assertIn("cannot support the observed high neutron-star masses", matter)
+        self.assertIn("Nuclear interactions modify and stiffen", matter)
 
     def test_paczynski_relation_explicitly_disclaimed(self):
         beat3 = normalized_text(nodes_by_id(self.root, "beat3")[0])
-        self.assertIn("not the Paczyński AGB relation", beat3)
-
+        self.assertRegex(beat3, r"not the Paczyński core.mass.luminosity relation")
+        self.assertIn("thermally pulsing asymptotic giant branch", beat3)
 
     def test_mathjax_documented_without_local_install_or_navigator_online(self):
         self.assertIn("cdn.jsdelivr.net/npm/mathjax@3", self.html)
@@ -3561,7 +3612,7 @@ class TestHelpFile(unittest.TestCase):
         exp_section = nodes_by_id(self.root, "experiments")
         self.assertEqual(len(exp_section), 1)
         cards = descendants(exp_section[0], lambda n: has_class(n, "exp-card"))
-        self.assertEqual(len(cards), 10)
+        self.assertEqual(len(cards), 14)
 
     def test_every_experiment_card_has_a_number_and_title(self):
         exp_section = nodes_by_id(self.root, "experiments")[0]
@@ -3601,7 +3652,17 @@ class TestHelpFile(unittest.TestCase):
             node.attrs["href"][1:] for node in descendants(
                 sidebar[0], lambda item: item.tag == "a" and
                 item.attrs.get("href", "").startswith("#"))]
-        self.assertEqual(sidebar_targets, section_ids)
+        parameter_subsections = [
+            n.attrs["id"] for n in descendants(
+                nodes_by_id(self.root, "parameters")[0],
+                lambda n: n.tag == "h3" and "id" in n.attrs)]
+        self.assertEqual(parameter_subsections,
+                         ["common-flags", "star-flags", "white-dwarf-flags",
+                          "neutron-star-flags"])
+        expected = list(section_ids)
+        i = expected.index("parameters") + 1
+        expected[i:i] = parameter_subsections
+        self.assertEqual(sidebar_targets, expected)
         if self.layout == "classic":
             for required in ("background", "closures"):
                 self.assertIn(required, section_ids)
@@ -3814,7 +3875,7 @@ class TestBeatsHelpFile(unittest.TestCase):
     def test_neutron_star_caveats_are_student_visible(self):
         beat9 = normalized_text(nodes_by_id(self.root, "beat9")[0])
         self.assertIn("surface cutoff", beat9)
-        self.assertIn("sampled sequence", beat9)
+        self.assertIn("all converged sampled models", beat9)
         self.assertIn("1.34", beat9)
         self.assertIn("causal", beat9)
 
@@ -3967,21 +4028,28 @@ class TestHelpQuotedNumbers(BeatsPageCase):
     def test_solar_track_values_match_the_quoted_precision(self):
         track = phys.integrate_track(m_msun=1.0, include_postms=False)
         text = self.section_text("beat0")
-        self.assertIn(r"0.72\,L_\odot", text)
-        self.assertIn(r"2.2\,L_\odot", text)
-        self.assertIn("9.7 Gyr", text)
+        quote = re.search(r"main sequence: (\d+\.\d+) and (\d+\.\d+)"
+                          r" solar luminosities", text)
+        self.assertIsNotNone(quote)
+        for value, key in zip(quote.groups(), ("L_zams", "L_tams")):
+            decimals = len(value.partition(".")[2])
+            self.assertEqual(value, f"{track['summary'][key]:.{decimals}f}")
         printed = self.printed_by("--mode tracks --mass 1.0 --no_postms")
         self.assertIn("L = 0.72 Lsun", printed)
         self.assertIn("L = 2.198 Lsun", printed)
-        self.assertEqual(f"{track['summary']['t_ms_gyr']:.1f}", "9.7")
+        desc = self.section_text("description")
+        value = re.search(r"spends about (\d+\.\d+) Gyr on the main sequence", desc)
+        self.assertIsNotNone(value)
+        self.assertEqual(f"{track['summary']['t_ms_gyr']:.1f}", value[1])
 
     def test_molecular_weights_match_the_equation_and_rounding(self):
         X, Z = 0.70, 0.02
         mu = 1 / (2 * X + 0.75 * (1 - X - Z) + 0.5 * Z)
         helium_mu = 1 / (0.75 * (1 - Z) + 0.5 * Z)
         text = self.section_text("beat0")
-        self.assertIn(rf"\mu\approx{mu:.2f}", text)
-        self.assertIn(rf"\mu\approx{helium_mu:.2f}", text)
+        self.assertIn(rf"\mu={mu:.4f}", text)
+        self.assertIn(rf"\mu={helium_mu:.3f}", text)
+        self.assertIn(rf"\mu_e={2/(1+X):.3f}", text)
 
     def test_chandrasekhar_constants_match_the_program(self):
         text = self.section_text("beat6")
@@ -3991,16 +4059,18 @@ class TestHelpQuotedNumbers(BeatsPageCase):
     def test_ideal_neutron_maximum_matches_the_quoted_precision(self):
         text = self.section_text("beat8")
         printed = self.printed_by("--mode nsmr --eos neutron")
-        self.assertIn(r"0.71\,M_\odot", text)
-        self.assertIn("9.3 km", text)
-        self.assertIn("Maximum mass        : 0.7100", printed)
-        self.assertIn("Radius there        : 9.313", printed)
+        quote = re.search(r"a (?:sampled )?maximum mass of (\d+\.\d+) solar masses "
+                          r"at a radius of (\d+\.\d+) km", text)
+        self.assertIsNotNone(quote)
+        self.assertRegex(printed, r"Sampled maximum mass\s*:\s*" + re.escape(quote[1]) + r"\s+Msun")
+        self.assertRegex(printed, r"Radius there\s*:\s*" + re.escape(quote[2]) + r"\s+km")
 
     def test_cooling_mass_changes_luminosity_and_preserves_temperature(self):
         low = phys.integrate_wd_cooling(m_msun=0.6, n_steps=100)
         high = phys.integrate_wd_cooling(m_msun=1.0, n_steps=100)
         text = self.section_text("beat7")
-        self.assertIn("does not move the core-temperature history", text)
+        self.assertIn("same two core temperatures", text)
+        self.assertIn("surface temperatures, however, are different", text)
         self.assertIn(r"-7/5", text)
         np.testing.assert_allclose(low["Tc"], high["Tc"])
         np.testing.assert_allclose(high["L"] / low["L"],
@@ -4749,7 +4819,7 @@ class TestRegimeTransitions(unittest.TestCase):
     def test_remnant_class_and_mass_at_every_threshold(self):
         eps = 1.0e-7
         cases = (
-            (0.5, "helium white dwarf", "carbon-oxygen white dwarf"),
+            ((0.47 - 0.394) / 0.109, None, "carbon-oxygen white dwarf"),
             (6.5, "carbon-oxygen white dwarf", "oxygen-neon white dwarf"),
             (8.0, "oxygen-neon white dwarf", "neutron star"),
             (20.0, "neutron star", "black hole"),
@@ -4758,28 +4828,17 @@ class TestRegimeTransitions(unittest.TestCase):
             with self.subTest(edge=edge):
                 self.assertEqual(phys.predicted_remnant(edge - eps)[0], low)
                 self.assertEqual(phys.predicted_remnant(edge)[0], high)
-        # The initial-final mass relation is one straight line across 0.5
-        # (only the name changes there), so the mass is continuous.
-        self.assertAlmostEqual(phys.predicted_remnant(0.5 - eps)[1],
-                               phys.predicted_remnant(0.5)[1], delta=1e-6)
-        self.assertAlmostEqual(phys.predicted_remnant(0.5)[1],
-                               0.109 * 0.5 + 0.394, places=12)
         # The neutron-star and black-hole branches are schematic constants.
         self.assertEqual(phys.predicted_remnant(10.0)[1], 1.4)
         self.assertAlmostEqual(phys.predicted_remnant(20.0)[1], 4.0)
 
-    def test_remnant_basis_switches_between_0_67_and_0_68_msun(self):
-        # Below about 0.68 Msun the degenerate red-giant branch hits the
-        # model's core-mass cap before the helium-flash mass, and the
-        # track's own integration decides the remnant (a helium white
-        # dwarf); from 0.68 Msun up the core reaches the flash and the
-        # mass-only classification is used.  With a long enough t_max both
-        # stars reach the terminal-age main sequence; the remnant mass is
-        # nearly continuous across the switch, the label and its stated
-        # origin are not.
+    def test_remnant_basis_switches_when_the_core_reaches_helium_ignition(self):
+        # At 0.67 Msun the core cap comes first. At 0.70 Msun the core
+        # flashes, and the extrapolated final mass clears the flash
+        # mass, so the mass-only classification applies.
         low = phys.integrate_track(m_msun=0.67, n_ms=400, n_post=400,
                                    t_max_gyr=100.0)["summary"]
-        high = phys.integrate_track(m_msun=0.68, n_ms=400, n_post=400,
+        high = phys.integrate_track(m_msun=0.70, n_ms=400, n_post=400,
                                     t_max_gyr=100.0)["summary"]
         for summary in (low, high):
             self.assertTrue(summary["reached_tams"])
@@ -4795,7 +4854,7 @@ class TestRegimeTransitions(unittest.TestCase):
         self.assertEqual(high["remnant_basis"],
                          "mass-only schematic classification")
         self.assertAlmostEqual(high["remnant_msun"],
-                               phys.predicted_remnant(0.68)[1], places=12)
+                               phys.predicted_remnant(0.70)[1], places=12)
         self.assertAlmostEqual(low["remnant_msun"], high["remnant_msun"],
                                delta=0.005)
 
@@ -4892,7 +4951,7 @@ class TestHelpEquationClassification(BeatsPageCase):
 
     def test_equation_blocks_have_labels_and_balanced_display_math(self):
         blocks = descendants(self.root, lambda n: has_class(n, "eq-block"))
-        self.assertEqual(len(blocks), 10)
+        self.assertEqual(len(blocks), 21)
         for block in blocks:
             labels = descendants(block, lambda n: has_class(n, "eq-label"))
             self.assertEqual(len(labels), 1)
@@ -4902,12 +4961,19 @@ class TestHelpEquationClassification(BeatsPageCase):
             self.assertEqual(text.count(r"\["), text.count(r"\]"))
 
     def test_equations_distinguish_derived_integrated_and_model_relations(self):
-        labels = [normalized_text(n) for n in descendants(
-            self.root, lambda n: has_class(n, "eq-label"))]
-        for fragment in ("derived", "integrated", "closure", "prescribed", "fit"):
-            self.assertTrue(any(fragment in label for label in labels), fragment)
-        self.assertIn("Tolman–Oppenheimer–Volkoff — integrated", labels)
-        self.assertIn("Stiffness at nuclear saturation — closure, not a nuclear EOS", labels)
+        blocks = descendants(self.root, lambda n: has_class(n, "eq-block"))
+        tags = set()
+        for block in blocks:
+            label, = descendants(block, lambda n: has_class(n, "eq-label"))
+            badges = descendants(label, lambda n: has_class(n, "tag"))
+            self.assertTrue(badges, normalized_text(label))
+            tags.update(normalized_text(tag) for tag in badges)
+        self.assertEqual(tags, {"ODE", "DERIVED", "CLOSURE", "PRESCRIPTION", "FIT"})
+        beat8 = self.section_text("beat8")
+        beat9 = self.section_text("beat9")
+        self.assertIn("Tolman–Oppenheimer–Volkoff ODE", beat8)
+        self.assertIn("Polytropic equation of state: the stiffness parameter CLOSURE",
+                      beat9)
 
 
 class TestHelpClaimsAgreeAcrossLayers(BeatsPageCase):
@@ -4915,7 +4981,8 @@ class TestHelpClaimsAgreeAcrossLayers(BeatsPageCase):
 
     def test_cooling_boundary_is_envelope_material(self):
         beat7 = self.section_text("beat7")
-        self.assertIn("taken to be envelope material", beat7)
+        self.assertIn("the molecular weights used in this matching are those of the envelope",
+                      beat7)
         self.assertIn("does not enter the cooling law", beat7)
         ages = [phys.integrate_wd_cooling(m_msun=0.6, mu_e=mu_e, n_steps=100)
                 ["summary"]["t_end_analytic_gyr"] for mu_e in (1.0, 2.15)]
@@ -4923,8 +4990,9 @@ class TestHelpClaimsAgreeAcrossLayers(BeatsPageCase):
 
     def test_newtonian_sequence_is_not_assigned_a_tov_turning_point(self):
         beat10 = self.section_text("beat10")
-        self.assertIn("does not apply a turning-point test to Newtonian sequences", beat10)
-        self.assertIn("largest sampled mass, not a maximum mass", beat10)
+        self.assertIn("applies its turning-point test only to TOV sequences", beat10)
+        self.assertIn("largest sampled mass", beat10)
+        self.assertIn("rather than a maximum mass", beat10)
         result = phys.ns_mass_radius_curve(eos_name="neutron", n=6,
             rho_lo=1e17, rho_hi=1e21, relativistic=False)
         self.assertFalse(result["summary"]["turning_point"])
@@ -4932,7 +5000,7 @@ class TestHelpClaimsAgreeAcrossLayers(BeatsPageCase):
 
     def test_index_and_surface_cutoff_caveats_remain_visible(self):
         beat9 = self.section_text("beat9")
-        for phrase in (r"4/3<\Gamma\le 5", "surface cutoff", "sampled sequence",
+        for phrase in (r"4/3 \lt \Gamma \le 5", "surface cutoff", "sampled stable branch",
                        "1.34", "cutoff-dependent", "0.05 per cent"):
             self.assertIn(phrase, beat9)
         for gamma in (4 / 3, 5.01):

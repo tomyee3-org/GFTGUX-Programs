@@ -295,13 +295,16 @@ def plot_track(result, outdir=None, dpi=150, lw=1.6, figsize=(12.5, 9.0),
             note.append("track ends at He ignition")
         else:
             note.append("track ends without He ignition (see phase_end)")
-    note.append(f"schematic remnant: {s['remnant_kind']}")
-    if s["remnant_basis"] == "this track's own post-main-sequence integration":
-        note.append(fr"$M_{{\rm rem}}\approx{s['remnant_msun']:.2f}\,M_\odot$"
-                    " (this track's own endpoint)")
+    if s["remnant_msun"] is None:
+        note.append("schematic remnant: no consistent estimate")
     else:
-        note.append(fr"$M_{{\rm rem}}\approx{s['remnant_msun']:.2f}\,M_\odot$"
-                    " (not integrated)")
+        note.append(f"schematic remnant: {s['remnant_kind']}")
+        if s["remnant_basis"] == "this track's own post-main-sequence integration":
+            note.append(fr"$M_{{\rm core}}\approx{s['remnant_msun']:.2f}\,M_\odot$"
+                        " (remnant if envelope removed)")
+        else:
+            note.append(fr"$M_{{\rm rem}}\approx{s['remnant_msun']:.2f}\,M_\odot$"
+                        " (not integrated)")
     ax1.text(0.02, 0.98, "\n".join(note), transform=ax1.transAxes,
              ha="left", va="top", fontsize=8,
              bbox=dict(boxstyle="round,pad=0.3", fc="lightyellow",
@@ -573,7 +576,7 @@ def plot_ns_mass_radius(result, outdir=None, dpi=150, lw=1.7,
                  label="stable  $dM/d\\rho_c>0$")
         if np.any(good & ~stable):
             ax2.plot(rho[good & ~stable], M[good & ~stable], color=C_ZAMS,
-                     lw=1.1, ls="--", label="unstable  $dM/d\\rho_c<0$")
+                     lw=1.1, ls="--", label="unstable branch")
         ax2.set_title("Turning point sets the maximum mass")
     else:
         ax2.plot(rho[good], M[good], color=C_MS, lw=lw,

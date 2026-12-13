@@ -296,6 +296,12 @@ def _print_warnings(s, emit):
     emit(SEP)
 
 
+def _remnant_label(s, decimals=3):
+    if s["remnant_msun"] is None:
+        return "no consistent estimate"
+    return f"{s['remnant_kind']}, about {s['remnant_msun']:.{decimals}f} Msun"
+
+
 def _print_track_summary(s, emit):
     _head("single-star evolution", emit)
     emit(f"  Mass                : {s['m_msun']:.3f}  Msun")
@@ -337,19 +343,14 @@ def _print_track_summary(s, emit):
     else:
         emit("  Post-MS             : not computed")
     emit(SEP)
-    emit(f"  Schematic remnant   : {s['remnant_kind']}"
-         f",  about {s['remnant_msun']:.3f} Msun")
-    emit(f"                        ({s['remnant_note']})")
+    emit(f"  Schematic remnant   : {_remnant_label(s)}")
+    _print_wrapped(s["remnant_note"], emit, indent="                        ")
     if s["remnant_basis"] == "this track's own post-main-sequence integration":
-        emit("  This remnant comes from the track's OWN post-main-sequence")
-        emit("  integration reaching this schematic model's core-mass cap, not")
-        emit("  from the generic initial-mass-only classification below.")
-    elif s["helium_ignition"]:
-        emit("  The track above stops at helium ignition.  The remnant is a")
-        emit("  classification from the initial mass, not an integrated result.")
-    else:
-        emit("  The remnant is a classification from the initial mass, not an")
-        emit("  integrated result: this track did not reach helium ignition.")
+        emit("  The core mass comes from the track's own post-main-sequence")
+        emit("  integration reaching this model's imposed cap.")
+    elif s["remnant_msun"] is not None:
+        emit("  This is a classification from the initial mass,")
+        emit("  not an integrated result.")
     emit(f"  Track points        : {s['n_points']:,}")
     emit(SEP)
     _print_warnings(s, emit)
@@ -381,11 +382,10 @@ def _print_hr_summary(s, emit):
                     else f"{'age outside t_MS(M) range':>22}")
             emit(f"  {age:10.4g}  {text}")
         emit("  Turn-off masses come from t_MS(M) over the tracks that")
-        emit("  reached the TAMS.  A blank turn-off means this age falls")
-        emit("  outside the span of main-sequence lifetimes those tracks")
-        emit("  actually reached -- not necessarily outside the mass grid")
-        emit("  itself: widen --masses, or raise --t_max so more of the")
-        emit("  requested masses reach the TAMS, to cover an age.")
+        emit("  reached the TAMS. If the age is outside that lifetime")
+        emit("  range, the turn-off mass is not estimated (blank in the CSV).")
+        emit("  Try widening --masses or raising --t_max so that more of")
+        emit("  the requested tracks reach the TAMS.")
     emit(SEP)
     _print_warnings(s, emit)
 
@@ -443,7 +443,7 @@ def _print_ns_summary(s, emit):
          f"   ({s['n_models']} models)")
     emit(SEP)
     if s["turning_point"]:
-        emit(f"  Maximum mass        : {s['M_max']:.4f}  Msun")
+        emit(f"  Sampled maximum mass: {s['M_max']:.4f}  Msun")
     else:
         emit(f"  Largest sampled mass: {s['M_max']:.4f}  Msun"
              "   (NOT a maximum: see below)")
@@ -465,9 +465,9 @@ def _print_ns_summary(s, emit):
          f"  {s['cs_over_c_max_branch']:.4f} peak on the {s['causality_scope']}"
          + ("" if s["causal"] else "   *** ACAUSAL ***"))
     if s["eos"] == "polytrope":
-        emit(f"  Surface cutoff     : {s['surface_floor']:.0e} of central density"
-             f"; radius drift at M_peak = {s['surface_radius_drift_pct']:.3f}%"
-             " on two-decade tightening")
+        emit(f"  Surface cutoff      : {s['surface_floor']:.0e} of central density")
+        emit(f"  Radius drift at peak : {s['surface_radius_drift_pct']:.3f}%"
+             " when the cutoff is divided by 100")
     emit(f"  Radius range        : {s['R_min']:.2f} .. {s['R_max']:.2f}  km")
     if s["turning_point"] and s["relativistic"]:
         emit("  The turning point of M(rho_c) marks the onset of radial")
@@ -518,14 +518,13 @@ def _run_tracks(kw, outdir, csvdir, dpi, lw, run_at):
                    + _provenance("tracks", kw, run_at)
                    + [f"resolved qc = {s['qc']:.4f}, burning = {s['burning']}",
                       life,
-                      f"schematic remnant: {s['remnant_kind']}, "
-                      f"{s['remnant_msun']:.4f} Msun "
+                      f"schematic remnant: {_remnant_label(s, decimals=4)} "
                       + ("(this track's own post-main-sequence integration, "
-                         "not a mass-only classification)"
+                         "not a mass-only classification; envelope removal "
+                         "is assumed)"
                          if s["remnant_basis"]
                          == "this track's own post-main-sequence integration"
-                         else "(mass-only classification, not an integrated "
-                              "result)")]
+                         else f"({s['remnant_basis']})")]
                    + [f"warning: {w}" for w in s["warnings"]],
                    run_at=run_at, console_summary=summary_lines)
     if not kw["no_plot"]:
